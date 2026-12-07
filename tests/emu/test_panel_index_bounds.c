@@ -117,6 +117,36 @@ int main(void)
 	seq_cc(FRONT_SEQ_REQUEST_STEP_PARAMS, 5);
 	puts("   survived; under ASan an unbounded read of the array would have been reported");
 
+	/* 5. the selected step, which #31 missed and #136 bounds. It is not a
+	 *    selection message of its own in the sense the other two are: it is
+	 *    stored by FRONT_SEQ_SELECT_ACTIVE_STEP and used as the step index of
+	 *    the two destination writes below, so the readout is where the
+	 *    destination lands. */
+	puts("\n5. FRONT_SEQ_SELECT_ACTIVE_STEP, then a destination write");
+	select(2, 3, 5);
+	seq_cc(FRONT_SEQ_SELECT_ACTIVE_STEP, 9);
+	panel(FRONT_SET_P1_DEST, 0, 40);          /* destination 40 -> stored as 41 */
+	const uint8_t legalDest = seq_patternSet.seq_subStepPattern[2][3][9].param1Nr;
+	printf("   step 9 selected, dest 40: param1Nr at [2][3][9] = %u (expected 41)\n", legalDest);
+	if (legalDest != 41) {
+		puts("   FAIL - a legal destination write was refused: the guard is too wide");
+		failures++;
+	}
+
+	seq_cc(FRONT_SEQ_SELECT_ACTIVE_STEP, 100);
+	panel(FRONT_SET_P1_DEST, 0, 50);
+	panel(FRONT_SET_P2_DEST, 0, 60);
+	const uint8_t kept9 = seq_patternSet.seq_subStepPattern[2][3][9].param1Nr;
+	printf("   step 100 selected, then dest 50 and 60\n");
+	printf("   step 9 param1Nr = %u\n", kept9);
+	if (kept9 == 51)
+		puts("   the selection was refused and step 9 still stands");
+	else {
+		printf("   FAIL - param1Nr is %u: the write went to step 100, which is "
+		       "36 steps past the end of a 64-step track\n", kept9);
+		failures++;
+	}
+
 	printf("\n%s\n", failures ? "FAILURES" : "all checks passed");
 	return failures ? 1 : 0;
 }
