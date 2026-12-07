@@ -903,10 +903,24 @@ static void frontParser_handleSeqCC()
 		seq_setShuffle(cortex_midiMsg.data2/127.f);
 		break;
 
+	/* The selected step is the index of two writes further up in this file -
+	   the param1Nr and param2Nr of FRONT_SET_P1_DEST and FRONT_SET_P2_DEST at
+	   :520 and :547 - so it belongs with the other selections checked here: a
+	   7-bit byte against NUM_STEPS, which is 64. Out of range is a corrupted or
+	   desynchronised byte, never a real selection, so the message is dropped.
+
+	   #31 bounded the other five and missed this one, because its inventory
+	   matched the array name and the subscript on one line and those two writes
+	   put [seq_selectedStep] on the next. bandersong named this message in the
+	   review (upstream issue #3) and the list was not used. */
 	case FRONT_SEQ_SELECT_ACTIVE_STEP:
-		seq_selectedStep = cortex_midiMsg.data2;
+		if(cortex_midiMsg.data2 < NUM_STEPS)
+			seq_selectedStep = cortex_midiMsg.data2;
 		break;
 
+	/* Not checked on purpose: seq_activeAutomTrack only chooses between param1
+	   and param2 in seq_recordAutomation(), so an out-of-range value writes the
+	   wrong lane rather than the wrong memory. */
 	case FRONT_SEQ_SET_AUTOM_TRACK:
 		seq_setActiveAutomationTrack(cortex_midiMsg.data2);
 		break;
