@@ -209,5 +209,17 @@ else()
             endif()
             unset(_body)
         endforeach()
+
+        # lcd_nav is the tool the test procedures in the issues are derived
+        # from: it presses buttons on the emulated panel and prints the LCD.
+        # It is built here rather than by hand for the reason #128 was about -
+        # a reconstructed compile line compiles and proves something else -
+        # and because a stale hand-built binary in build/ shows the panel of
+        # whatever was checked out when somebody last remembered to rebuild it.
+        # It is not a test and gets no add_test().
+        if(EXISTS ${FW}/tests/emu/lcd_nav.c)
+            add_executable(lcd_nav ${FW}/tests/emu/lcd_nav.c)
+            target_link_libraries(lcd_nav PRIVATE lxr_test_support m)
+        endif()
     endif()
 endif()
