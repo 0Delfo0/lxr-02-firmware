@@ -61,6 +61,20 @@ static void record_lock(int degrees)
 	lxr_idle_blocks(400);
 }
 
+/* Pressing the sub-page button that is already selected gives its SECOND
+   screen, so going through another page first is what reliably lands on OSC's
+   first one - coa fin wav pwm, where pot 1 is the coarse tune. Pressing
+   BUT_SELECT1 alone put the first run on "ENG tmd" and the lock was recorded on
+   whatever parameter sat under pot 1 there. */
+static void osc_page(void)
+{
+	lxr_button(BUT_SELECT2, 1); lxr_idle_blocks(8);
+	lxr_button(BUT_SELECT2, 0); lxr_idle_blocks(200);
+	lxr_button(BUT_SELECT1, 1); lxr_idle_blocks(8);
+	lxr_button(BUT_SELECT1, 0); lxr_idle_blocks(200);
+	printf("  lcd: %s\n", lxr_get_lcd());
+}
+
 static void pick_voice(int but, const char *name, int voice)
 {
 	lxr_button(but, 1); lxr_idle_blocks(8);
@@ -83,15 +97,11 @@ int main(void)
 
 	puts("-- 1. record a lock on DRUM 1 and a different one on SNARE, by gesture");
 	pick_voice(BUT_VOICE_1, "DRUM 1", 0);
-	lxr_button(BUT_SELECT1, 1); lxr_idle_blocks(8);   /* OSC page: coa fin wav pwm */
-	lxr_button(BUT_SELECT1, 0); lxr_idle_blocks(200);
-	printf("  lcd: %s\n", lxr_get_lcd());
+	osc_page();
 	record_lock(-120);
 
 	pick_voice(BUT_VOICE_4, "SNARE", 3);
-	lxr_button(BUT_SELECT1, 1); lxr_idle_blocks(8);
-	lxr_button(BUT_SELECT1, 0); lxr_idle_blocks(200);
-	printf("  lcd: %s\n", lxr_get_lcd());
+	osc_page();
 	record_lock(+100);
 
 	const Step *d1 = &ps->seq_subStepPattern[pat][0][STEP];
@@ -115,9 +125,19 @@ int main(void)
 	puts("\n-- 2. put a known value under the lock's two candidate indices");
 	lxr_set_param(PAR_COARSE4, PRESET);
 	lxr_set_param(PAR_FINE4, PRESET + 1);
-	lxr_idle_blocks(200);
 	printf("  par %d = %u, par %d = %u\n", PAR_COARSE4, activeParameters[PAR_COARSE4],
 	       PAR_FINE4, activeParameters[PAR_FINE4]);
+	/* DRUM 1's lock target gets a value its lock does not hold, or the
+	   wrong-voice check below cannot fail. */
+	const uint8_t d1_nr0 = d1->param1Nr != NO_AUTOMATION ? d1->param1Nr : d1->param2Nr;
+	const uint8_t d1_val = d1->param1Nr != NO_AUTOMATION ? d1->param1Val : d1->param2Val;
+	if (d1_nr0 != NO_AUTOMATION) {
+		const uint8_t t = (uint8_t)(d1_nr0 && d1_nr0 < 128 ? d1_nr0 - 1 : d1_nr0);
+		lxr_set_param(t, (uint8_t)(d1_val == 70 ? 71 : 70));
+		printf("  DRUM 1's lock names id %u with value %u; par %u preset to %u so a "
+		       "wrong-voice preview would show\n", t, d1_val, t, activeParameters[t]);
+	}
+	lxr_idle_blocks(200);
 
 	static uint8_t at_rest[NUM_PARAMS], while_held[NUM_PARAMS], after[NUM_PARAMS];
 	take(at_rest);
@@ -142,6 +162,23 @@ int main(void)
 		printf("FAIL - the preview did not write the lock's own parameter: par %u is %u, "
 		       "not the lock value %u\n", target, while_held[target], sn_val);
 		failures++;
+	}
+
+	/* The voice half, made assertable: DRUM 1 also has a lock on this step and
+	   it must not be the one previewed. Before the voice fix it was. */
+	const uint8_t d1_nr = d1->param1Nr != NO_AUTOMATION ? d1->param1Nr : d1->param2Nr;
+	if (d1_nr != NO_AUTOMATION) {
+		const uint8_t d1_target = (uint8_t)(d1_nr && d1_nr < 128 ? d1_nr - 1 : d1_nr);
+		printf("  DRUM 1's lock on the same step names id %u; while held it read %u "
+		       "(was %u)\n", d1_target, while_held[d1_target], at_rest[d1_target]);
+		if (d1_target != target && while_held[d1_target] != at_rest[d1_target]) {
+			printf("FAIL - par %u moved: the preview read voice 1's lock, not the "
+			       "armed voice's\n", d1_target);
+			failures++;
+		}
+	} else {
+		puts("  NOTE DRUM 1 recorded no lock, so the voice half is covered only by the "
+		     "diff above showing exactly one parameter moving");
 	}
 	if (moved) {
 		printf("FAIL - the release left %d parameter(s) moved; the disarm must restore "
