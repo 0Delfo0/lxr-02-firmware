@@ -91,6 +91,30 @@ volatile static int8_t buttonHandler_armedAutomationStep = NO_STEP_SELECTED;
 #define DISARM_AUTOMATION	0x00
 
 //--------------------------------------------------------
+/* A step's param1Nr/param2Nr hold the number the parameter arrived as, which
+   is a CC number and not a parameter id. seq_recordAutomation() stores dest
+   unchanged (sequencer.c:2549,2552) and the comment at :2524 says so outright:
+   "these are the CC numbers they arrive as. One set of reserved slots, two
+   numbering schemes." A sound parameter 0..126 arrives as CC id+1
+   (docs/params.json, midi_rules.cc), while one from 128 up arrives as NRPN and
+   carries no offset. The other reader that interprets the number agrees:
+   autoNode_setDestination() (sequencer.c:509-510) treats it as a CC below 128
+   and as CC2 above.
+
+   activeParameters[] is indexed by id, so the two schemes have to meet
+   somewhere, and this is the boundary - the same conversion the display path
+   already does at CortexParser.c:1030-1031. The frontPanel_sendData(MIDI_CC,
+   ...) calls in the disarm want the CC and are left as they are, which is why
+   buttonHandler_originalParameter[] keeps storing the CC.
+
+   Measured on the device on 2026-12-08 (#13): a lock whose target was
+   PAR_COARSE4, id 14, stored 15 and the preview wrote id 15, PAR_FINE4. The
+   emulator reproduces it exactly in tests/emu/test_arm_lock_restore.c. */
+static uint16_t buttonHandler_lockParamId(uint8_t ccNr)
+{
+	return (ccNr && ccNr < 128) ? (uint16_t)(ccNr - 1) : (uint16_t)ccNr;
+}
+//--------------------------------------------------------
 static void buttonHandler_armTimerActionStep(int8_t stepNr) {
 	/* Everything below indexes seq_subStepPattern's NUM_STEPS entries with
 	   this number, and the bytes it reads there become a parameter number and
@@ -141,26 +165,42 @@ static void buttonHandler_armTimerActionStep(int8_t stepNr) {
 
   /////////////////////
 
+  /* The voice, not 0. The line above sends the panel menu_getActiveVoice(),
+     and CortexParser.c:582 pulls that same byte back out as the track
+     seq_armAutomationStep() arms - so the sequencer records into the active
+     voice while this preview used to read voice 1. Arming a step on DRUM 2
+     showed, and temporarily applied, whatever DRUM 1 had locked on that step.
+     Measured on the device on 2026-12-08: with a lock on DRUM 1 and another
+     on SNARE, arming SNARE's now moves SNARE's own parameter.
+
+     The empty slot is tested as NO_AUTOMATION rather than as 254, which is
+     the same test without the magic number, because the sentinel is stored
+     unconverted. The conversion itself stays and is in
+     buttonHandler_lockParamId() above: an earlier version of this fix removed
+     the "- 1" on the argument that seq_recordAutomation() writes dest
+     unchanged, which is true in CC numbering and therefore not an argument
+     for indexing an id-numbered array with it. The device test caught it. */
   PatternSet* patSet = get_seq_patternSet_p();
-  uint8_t parNr = patSet->seq_subStepPattern[seq_activePattern][0][stepNr].param1Nr - 1;
+  const Step * const armedStep =
+      &patSet->seq_subStepPattern[seq_activePattern][menu_getActiveVoice()][stepNr];
 
-  if (parNr != 254)
+  if (armedStep->param1Nr != NO_AUTOMATION)
   {
-    buttonHandler_originalValue[0] = activeParameters[parNr];
-    activeParameters[parNr] = patSet->seq_subStepPattern[seq_activePattern][0][stepNr].param1Val;
+    const uint16_t id = buttonHandler_lockParamId(armedStep->param1Nr);
+    buttonHandler_originalValue[0] = activeParameters[id];
+    activeParameters[id] = armedStep->param1Val;
 
-    buttonHandler_originalParameter[0] = parNr;
+    buttonHandler_originalParameter[0] = armedStep->param1Nr;
     buttonHandler_resetLock1 = 1;
   }
 
-  parNr = patSet->seq_subStepPattern[seq_activePattern][0][stepNr].param2Nr - 1;
-
-  if (parNr != 254)
+  if (armedStep->param2Nr != NO_AUTOMATION)
   {
-    buttonHandler_originalValue[1] = activeParameters[parNr];
-    activeParameters[parNr] = patSet->seq_subStepPattern[seq_activePattern][0][stepNr].param2Val;
-  
-    buttonHandler_originalParameter[1] = parNr;
+    const uint16_t id = buttonHandler_lockParamId(armedStep->param2Nr);
+    buttonHandler_originalValue[1] = activeParameters[id];
+    activeParameters[id] = armedStep->param2Val;
+
+    buttonHandler_originalParameter[1] = armedStep->param2Nr;
     buttonHandler_resetLock2 = 1;
   }
   ///////////////
@@ -191,12 +231,14 @@ static void buttonHandler_disarmTimerActionStep() {
 		//revert to original sound
 		//make changes temporary while an automation step is armed - revert to original value
 		if (buttonHandler_resetLock1 == 1) {
-			activeParameters[buttonHandler_originalParameter[0]] =
+			activeParameters[buttonHandler_lockParamId(
+					(uint8_t)buttonHandler_originalParameter[0])] =
 					buttonHandler_originalValue[0];
       // memcpy(activeParameters, buttonHandler_originalValue, NUM_PARAMS);
 		}
     if (buttonHandler_resetLock2 == 1) {
-      activeParameters[buttonHandler_originalParameter[1]] =
+      activeParameters[buttonHandler_lockParamId(
+          (uint8_t)buttonHandler_originalParameter[1])] =
           buttonHandler_originalValue[1];
       // memcpy(activeParameters, buttonHandler_originalValue, NUM_PARAMS);
 		}
