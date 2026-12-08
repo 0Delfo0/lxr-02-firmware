@@ -1529,10 +1529,16 @@ static void menu_displayModTargetShort(uint8_t curParmVal, char *valueAsText, ch
 		memcpy(valueAsText,menuText_off,3);
 	} else {
 		uint8_t off=0;
-		if(inclVoice){
+		const uint8_t voiceNr = voiceFromModTargValue(curParmVal);
+		/* 0 is not a voice: the panel is DRUM 1 to HH OPN. Two rows of modTargets
+		   belong to no voice - the sample rate that applies to all of them and the
+		   FX dry/wet - and for those the digit is spent on the name instead, so all
+		   three characters carry the short name. Without this the field read '0'
+		   followed by two letters of a three-letter name. */
+		if(inclVoice && voiceNr){
 			// first digit is voice #, subsequent two letters are part of short name
 			// remember that curParmVal is our index into modTargets, not an actual parameter number
-			valueAsText[off++]=(char)(voiceFromModTargValue(curParmVal) + '0');
+			valueAsText[off++]=(char)(voiceNr + '0');
 		}
 
 		const uint8_t name = pgm_read_byte(&modTargets[curParmVal].nameIdx);
@@ -1657,10 +1663,16 @@ void menu_repaintGeneric()
 				//  OFF
 				strcpy(&editDisplayBuffer[1][0], menuText_off);
 			} else {
-				memcpy(&editDisplayBuffer[0][9],PSTR("Voice"),5);
 				//**AUTOM - determine voice number to display for edit mode
 				// remember that curParmVal is our index into modTargets, not an actual parameter number
-				numtostru(&editDisplayBuffer[0][15], voiceFromModTargValue(curParmVal));
+				const uint8_t voiceNr = voiceFromModTargValue(curParmVal);
+				/* A target that belongs to no voice returns 0, and 0 is not a voice.
+				   Leave the field blank - the row was cleared to spaces above - rather
+				   than claim "Voice 0"; the bottom row already names the parameter. */
+				if(voiceNr) {
+					memcpy(&editDisplayBuffer[0][9],PSTR("Voice"),5);
+					numtostru(&editDisplayBuffer[0][15], voiceNr);
+				}
 				// display the full mod target
 				menu_displayModTargetFull(curParmVal);
 
