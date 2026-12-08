@@ -367,6 +367,22 @@ int main(void)
 
   //we have to read out the pots once to have a defined state before loading the preset data
   HAL_ADC_Start_DMA(&hadc1, (uint32_t*)adc_buf, ADC_BUF_LEN);
+
+  // Silence the half-transfer interrupt of the ADC stream: it has no consumer.
+  // HAL_ADC_Start_DMA() assigns XferHalfCpltCallback unconditionally
+  // (stm32f7xx_hal_adc.c:1441), so HAL_DMA_Start_IT() arms DMA_IT_HT as well
+  // (stm32f7xx_hal_dma.c:484-486) and DMA2_Stream0 interrupts twice per scan.
+  // Only the transfer-complete half is used: HAL_ADC_ConvCpltCallback() in
+  // adcPots.c counts the completed scan for the pot persistence filter. Nothing
+  // implements HAL_ADC_ConvHalfCpltCallback(), so the other interrupt walks
+  // HAL_DMA_IRQHandler() and returns through a bx lr.
+  // The ADC clock is PCLK2/8 = 13.5 MHz and one 14 channel scan at 144 sampling
+  // cycles takes 14*(144+12) = 2184 clocks = 161.8 us, so the stream interrupted
+  // 12363 times per second and now does 6181: about 9 fewer entries per audio
+  // block of 64 frames. HTIF is left to set itself and stay set, which is inert
+  // with HTIE clear - no code reads it, and clearing it once would only hold
+  // until the next half scan 81 us later.
+  __HAL_DMA_DISABLE_IT(&hdma_adc1, DMA_IT_HT);
   adc_checkPots();
   adc_checkPots();
 
