@@ -82,7 +82,14 @@ static void test_off_is_fx_off(void)
 			for(int i = 0; i < 2 * BLOCK; i++) { in[i] = noise(32767); out[i] = ref[i] = noise(32767); }
 			for(int i = 0; i < 2 * BLOCK; i += (ch == 2 ? 1 : 2))
 			{
-				int32_t v = ref[i] + in[i];
+				// one DAC channel sums both halves of the send (#20)
+				int32_t s = in[i];
+				if(ch == 1)
+				{
+					s += in[i + 1];
+					s = s > 32767 ? 32767 : s < -32768 ? -32768 : s;
+				}
+				int32_t v = ref[i] + s;
 				ref[i] = v > 32767 ? 32767 : v < -32768 ? -32768 : (int16_t)v;
 			}
 			// dry/wet has no effect when off
@@ -141,6 +148,49 @@ static void test_mono_routing_writes_one_channel(void)
 		}
 	}
 	CHECK(!otherTouched);
+	CHECK(e > 0);
+}
+
+// The send is interleaved stereo with the pan applied on the way in
+// (mixer.c:342), so with one DAC channel the odd samples are the only place a
+// voice panned hard right exists. Taking the left channel alone made that voice
+// silent, both in the "off" pass-through and in the dry term of the mix (#20).
+static void test_mono_sums_both_halves(void)
+{
+	int16_t in[2 * BLOCK], out[2 * BLOCK];
+
+	// type "off": pass-through, and the right half must arrive unchanged
+	Reverb_init(&rev, buf);
+	CHECK(rev.type == REVERB_OFF);
+	int exactOff = 1;
+	for(int b = 0; b < 8; b++)
+	{
+		for(int i = 0; i < 2 * BLOCK; i++) { in[i] = (i & 1) ? noise(16000) : 0; out[i] = 0; }
+		Reverb_process(&rev, in, out, BLOCK, 1, 0.7f);
+		for(int i = 0; i < BLOCK; i++) if(out[2 * i] != in[2 * i + 1]) exactOff = 0;
+	}
+	CHECK(exactOff);
+
+	// plate, fully dry: the dry term carries the right half
+	setup(0.f, 0.5f, 0.5f, 0.5f, REVERB_PLATE);
+	int exactDry = 1;
+	for(int b = 0; b < 8; b++)
+	{
+		for(int i = 0; i < 2 * BLOCK; i++) { in[i] = (i & 1) ? noise(16000) : 0; out[i] = 0; }
+		Reverb_process(&rev, in, out, BLOCK, 1, 0.f);
+		for(int i = 0; i < BLOCK; i++) if(out[2 * i] != in[2 * i + 1]) exactDry = 0;
+	}
+	CHECK(exactDry);
+
+	// plate, fully wet: a right-only send still excites the tank
+	setup(0.f, 0.5f, 0.5f, 0.5f, REVERB_PLATE);
+	double e = 0;
+	for(int b = 0; b < 40; b++)
+	{
+		for(int i = 0; i < 2 * BLOCK; i++) { in[i] = (b < 4 && (i & 1)) ? noise(16000) : 0; out[i] = 0; }
+		Reverb_process(&rev, in, out, BLOCK, 1, 1.f);
+		if(b >= 8) for(int i = 0; i < BLOCK; i++) e += (double)out[2 * i] * out[2 * i];
+	}
 	CHECK(e > 0);
 }
 
@@ -303,6 +353,7 @@ int main(void)
 	test_dry_passthrough();
 	test_accumulates_into_output();
 	test_mono_routing_writes_one_channel();
+	test_mono_sums_both_halves();
 	test_decay_times();
 	test_wet_level();
 	test_stability_and_clear();

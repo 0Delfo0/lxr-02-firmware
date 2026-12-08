@@ -74,6 +74,19 @@ static int close16(int16_t got, float want)
 	return fabsf((float)got - want) <= fabsf(want) / 1024.f + 2.f;
 }
 
+// What one input frame contributes. The send is interleaved stereo with the pan
+// applied on the way in (mixer.c:342), so with one DAC channel both halves are
+// summed (#20): before that fix a voice panned hard right was dropped from the
+// pass-through, from what the loop records and from the dry term of the mix.
+static float inRef(uint32_t t, uint8_t channels)
+{
+	if(channels == 2) return (float)inBuf[2 * t];
+	int32_t s = (int32_t)inBuf[2 * t] + inBuf[2 * t + 1];
+	if(s > 32767) s = 32767;
+	else if(s < -32768) s = -32768;
+	return (float)s;
+}
+
 static int16_t L(uint32_t t) { return outBuf[2 * t]; }
 static int16_t R(uint32_t t) { return outBuf[2 * t + 1]; }
 
@@ -83,7 +96,7 @@ static int checkRepeat(uint32_t b, uint32_t g, uint32_t n, uint8_t channels, flo
 	int bad = 0;
 	for(uint32_t j = 0; j < n; j++)
 	{
-		if(!close16(L(b + j), level * (float)inBuf[2 * (g + j)])) bad++;
+		if(!close16(L(b + j), level * inRef(g + j, channels))) bad++;
 		if(channels == 2 && !close16(R(b + j), level * (float)inBuf[2 * (g + j) + 1])) bad++;
 	}
 	return bad;
@@ -147,7 +160,8 @@ static void test_passthrough(void)
 		int16_t ref[2 * 4096];
 		for(uint32_t i = 0; i < 2 * 4096; i++)
 		{
-			int32_t v = outBuf[i] + ((ch == 2 || (i & 1) == 0) ? inBuf[i] : 0);
+			int32_t v = outBuf[i] + (ch == 2 ? inBuf[i]
+			                                 : ((i & 1) == 0 ? (int32_t)inRef(i / 2, 1) : 0));
 			ref[i] = (int16_t)(v > 32767 ? 32767 : v < -32768 ? -32768 : v);
 		}
 		run(0, 4096, ch, 1.f);
@@ -170,7 +184,7 @@ static void test_freeRunning(uint8_t ch)
 	CHECK(fz.g == g && fz.len == len, "free-running slice g=%u len=%u", fz.g, fz.len);
 	int same = 1;
 	for(uint32_t t = E; t < g + len - X; t++)
-		if(L(t) != inBuf[2 * t] || (ch == 2 && R(t) != inBuf[2 * t + 1])) same = 0;
+		if(L(t) != (int16_t)inRef(t, ch) || (ch == 2 && R(t) != inBuf[2 * t + 1])) same = 0;
 	CHECK(same, "live until the first repeat (%u ch)", ch);
 	for(uint32_t k = 1; k <= 5; k++)
 		CHECK(checkRepeat(g + k * len, g, len - X, ch, 1.f) == 0, "repeat %u matches the slice (%u ch)", k, ch);
@@ -286,12 +300,17 @@ static void test_pitch(void)
 	const uint32_t g = fz.g, len = fz.len;
 	int bad = 0;
 	for(uint32_t j = 0; 2 * j < len - FREEZE_XFADE; j++)
-		if(!close16(L(g + len + 2 * j), (float)inBuf[2 * (g + j)])) bad++;
+		if(!close16(L(g + len + 2 * j), inRef(g + j, 1))) bad++;
 	CHECK(bad == 0, "octave down plays the slice at half speed (%d bad)", bad);
 
 	// roll-down: speed falls every repeat, level fades out, nothing explodes
 	setup(1);
 	fillNoise(200000);
+	/* noise() here is unipolar, 0 to 15999 per channel, and the mono path sums
+	   both halves (#20): halve the send so the signal keeps the range the 20000
+	   step threshold below was set for. Unhalved the largest step is 29066,
+	   which is the signal's own range and not a click. */
+	for(uint32_t i = 0; i < 2 * 200000u; i++) inBuf[i] = (int16_t)(inBuf[i] / 2);
 	Freeze_setPitch(&fz, 1.f);
 	run(0, 6400, 1, 1.f);
 	Freeze_control(&fz, 5);
@@ -300,7 +319,7 @@ static void test_pitch(void)
 	const double r8 = rms(g + 8 * len, g + 9 * len);
 	CHECK(fz.speed >= FREEZE_MIN_SPEED && fz.speed < 0.05f, "speed glided down to %f", (double)fz.speed);
 	CHECK(r8 < 0.5 * r1, "tape stop fades out (%f -> %f)", r1, r8);
-	CHECK(maxStep(6400, 199936) < 20000, "no full-scale jumps while gliding");
+	CHECK(maxStep(6400, 199936) < 20000, "no full-scale jumps while gliding (%u)", maxStep(6400, 199936));
 }
 
 static void test_rateChange(void)
@@ -342,7 +361,7 @@ static void test_rateChange(void)
 	CHECK(fz.len == 11035 && (int32_t)(g2 - X - 2 - (14016 + X)) >= 0, "new slice after the old heads faded (g=%u)", g2);
 	int live = 1;
 	for(uint32_t t = 14016 + X; t < g2 + fz.len - X; t++)
-		if(L(t) != inBuf[2 * t]) live = 0;
+		if(L(t) != (int16_t)inRef(t, 1)) live = 0;
 	CHECK(live, "live again until the new slice repeats");
 	CHECK(checkRepeat(g2 + fz.len, g2, fz.len - X, 1, 1.f) == 0, "new slice repeats");
 }
@@ -457,6 +476,34 @@ static void test_kitRate(void)
 	CHECK(fz.state == FREEZE_IDLE, "released");
 }
 
+// With one DAC channel the odd samples of the send are the only place a voice
+// panned hard right exists. Before #20 they were dropped: that voice was silent
+// in the pass-through and missing from the recorded loop.
+static void test_mono_sums_both_halves(void)
+{
+	setup(1);
+	stepFrames = 0;
+	// zero on the left, loud on the right: a voice panned hard right
+	for(uint32_t i = 0; i < 2 * 40000u; i++) inBuf[i] = (i & 1) ? noise() : 0;
+	memset(outBuf, 0, sizeof(outBuf));
+
+	run(0, 6400, 1, 1.f);
+	int32_t peak = 0;
+	for(uint32_t t = 0; t < 6400; t++)
+	{
+		int32_t a = L(t) < 0 ? -L(t) : L(t);
+		if(a > peak) peak = a;
+	}
+	CHECK(peak > 1000, "right-only send is heard in the pass-through (peak %d)", (int)peak);
+
+	Freeze_control(&fz, 5);		// 1/16
+	run(6400, 30016, 1, 1.f);
+	CHECK(fz.state == FREEZE_LOOPING, "looping a right-only send");
+	const uint32_t g = fz.g, len = fz.len;
+	CHECK(checkRepeat(g + len, g, len - FREEZE_XFADE, 1, 1.f) == 0,
+	      "the recorded loop carries the right half");
+}
+
 static void test_routingChange(void)
 {
 	setup(2);
@@ -486,6 +533,7 @@ int main(void)
 	test_validFrom();
 	test_kitRate();
 	test_routingChange();
+	test_mono_sums_both_halves();
 	if(failures)
 	{
 		printf("test_freeze: %d failure(s)\n", failures);

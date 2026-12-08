@@ -64,13 +64,19 @@ void Ringmod_process(Ringmod *rm, int16_t *fxBuffer, int16_t* outL, int16_t* out
 		for(uint8_t i=0;i<size;i++)
 		{
 			const uint8_t idx1 = i*2;
-			int32_t val1 = ((int32_t)fxBuffer[idx1]) * buf[i];
+			/* One DAC channel: the send is interleaved stereo and the pan is
+			   applied on the way in (mixer.c:342), so reading idx1 alone dropped
+			   everything panned right and a voice panned hard right was silent.
+			   Sum the pair, saturating, which is the idiom the delay's mono feed
+			   already uses (Delay.c:288). */
+			const int16_t monoIn = (int16_t)__QADD16(fxBuffer[idx1], fxBuffer[idx1+1]);
+			int32_t val1 = ((int32_t)monoIn) * buf[i];
 
 			//*outL = val1>>16;
 			//*outR = val2>>16;
 
 			const int16_t wet = __QADD16(*outL, val1>>16);
-			const int16_t dw = fxBuffer[idx1] + __SSAT((wet - fxBuffer[idx1]) * dryWet,16);
+			const int16_t dw = monoIn + __SSAT((wet - monoIn) * dryWet,16);
 			*outL = __QADD16(*outL, dw);
 			outL += 2;
 		}
