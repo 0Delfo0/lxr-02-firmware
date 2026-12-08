@@ -339,6 +339,23 @@ const ModTarg modTargets[] ={
 {TEXT_FX_P3,PAR_FX_P3},
 {TEXT_FX_P4,PAR_FX_P4},						//228
 
+// The FX dry/wet mix, requested upstream (erica-synths/lxr-desktop-app#4).
+// It belongs to the FX bus and not to a voice, so it goes here, after voice 6's
+// range ends at 228 and therefore outside every range in modTargetVoiceOffsets
+// below - exactly where PAR_VOICE_DECIMATION_ALL sits at index 1, and for the
+// same reason. voiceFromModTargValue() returns 0 for it, so getModTargetGapIndex()
+// answers 0xFF ("off") and the gap map generated in mod_targ_lineup.xls does not
+// have to be regenerated.
+//   The consequence is that only an automation destination can select it:
+// DTYPE_AUTOM_TARGET is bounded by getNumModTargets() alone (menu.c), while
+// DTYPE_TARGET_SELECTION_LFO and _VELO are bounded by the target voice's start
+// and end, so an LFO cannot reach an index outside them.
+//   Appending rather than inserting is deliberate: PAR_VEL_DEST_n and
+// PAR_TARGET_LFO n store an index into this array and are saved in .snd kit
+// files, so inserting anywhere would silently change what every existing kit -
+// ours, the factory ones and the official firmware's - modulates.
+{TEXT_FX_DRY_WET,PAR_FX_DRY_WET},			//229
+
 };
 
 //**AUTOM modTargetVoiceOffsets definition
