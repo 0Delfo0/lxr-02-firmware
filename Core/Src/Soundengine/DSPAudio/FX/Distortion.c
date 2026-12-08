@@ -276,7 +276,13 @@ void Distortion_process(MasterDistortion *dist, int16_t *fxBuffer, int16_t* outL
 			for(uint32_t i=0;i<size;i++)
 			{
 				const uint8_t idx1 = i*2;
-				int32_t input1 = ((int32_t)((fxBuffer[idx1]) * (1.f + dist->drive)));
+				/* One DAC channel: the send is interleaved stereo and the pan is
+				   applied on the way in (mixer.c:342), so reading idx1 alone dropped
+				   everything panned right and a voice panned hard right was silent.
+				   Sum the pair, saturating, which is the idiom the delay's mono feed
+				   already uses (Delay.c:288). */
+				const int16_t monoIn = (int16_t)__QADD16(fxBuffer[idx1], fxBuffer[idx1+1]);
+				int32_t input1 = ((int32_t)((monoIn) * (1.f + dist->drive)));
 				uint8_t itg1 = (__SSAT(input1,16)>>9)+64;
 				float frac1 = (input1&0b0000000111111111) / 512.f;
 				double val1 = ecc83Table[itg1] + (ecc83Table[itg1+1]-ecc83Table[itg1]) * frac1;
@@ -289,7 +295,7 @@ void Distortion_process(MasterDistortion *dist, int16_t *fxBuffer, int16_t* outL
 				//---
 
 				int16_t wet = __SSAT((int32_t)(val1 * 32768.0f), 16);
-				int16_t dw = fxBuffer[idx1] + __SSAT((wet - fxBuffer[idx1]) * dryWet,16);
+				int16_t dw = monoIn + __SSAT((wet - monoIn) * dryWet,16);
 				*outL = __QADD16(*outL, dw);
 				//*outL =  __SSAT((int32_t)(val1 * 32768.0f), 16);
 				outL += 2;
@@ -373,7 +379,9 @@ void Distortion_process(MasterDistortion *dist, int16_t *fxBuffer, int16_t* outL
 			{
 				const uint8_t idx1 = i*2;
 
-				float input1 = ( (fxBuffer[idx1])  ) / 32768.f;
+				// both halves of the send, as the tube branch above (mixer.c:342)
+				const int16_t monoIn = (int16_t)__QADD16(fxBuffer[idx1], fxBuffer[idx1+1]);
+				float input1 = ( (monoIn)  ) / 32768.f;
 				float val1 = input1  * (1.f + dist->drive*4.f)  + dist->p1;
 
 
@@ -384,7 +392,7 @@ void Distortion_process(MasterDistortion *dist, int16_t *fxBuffer, int16_t* outL
 				val1 = foldback(dist->lp3_state[0], 1.f) * dist->p3;
 
 				int16_t wet = __SSAT((int32_t)(val1 * 32768.0f), 16);
-				int16_t dw = fxBuffer[idx1] + __SSAT((wet - fxBuffer[idx1]) * dryWet,16);
+				int16_t dw = monoIn + __SSAT((wet - monoIn) * dryWet,16);
 
 				*outL = __QADD16(*outL, dw);
 				outL += 2;
@@ -560,7 +568,9 @@ void Distortion_process(MasterDistortion *dist, int16_t *fxBuffer, int16_t* outL
 			{
 
 				const uint8_t idx1 = i*2;
-				double signal1 = ( (fxBuffer[idx1])  ) / 32768.f;
+				// both halves of the send, as the tube branch above (mixer.c:342)
+				const int16_t monoIn = (int16_t)__QADD16(fxBuffer[idx1], fxBuffer[idx1+1]);
+				double signal1 = ( (monoIn)  ) / 32768.f;
 
 				signal1 += dist->lastOut[0] * dist->p1 * 0.125;
 
@@ -603,7 +613,7 @@ void Distortion_process(MasterDistortion *dist, int16_t *fxBuffer, int16_t* outL
 
 
 				int16_t wet = __SSAT((int32_t)(dist->lastOut[0] * 32768.0f), 16);
-				int16_t dw = fxBuffer[idx1] + __SSAT((wet - fxBuffer[idx1]) * dryWet,16);
+				int16_t dw = monoIn + __SSAT((wet - monoIn) * dryWet,16);
 				*outL = __QADD16(*outL, dw);
 				outL += 2;
 			}
