@@ -1529,10 +1529,16 @@ static void menu_displayModTargetShort(uint8_t curParmVal, char *valueAsText, ch
 		memcpy(valueAsText,menuText_off,3);
 	} else {
 		uint8_t off=0;
-		if(inclVoice){
+		const uint8_t voiceNr = voiceFromModTargValue(curParmVal);
+		/* 0 is not a voice: the panel is DRUM 1 to HH OPN. Two rows of modTargets
+		   belong to no voice - the sample rate that applies to all of them and the
+		   FX dry/wet - and for those the digit is spent on the name instead, so all
+		   three characters carry the short name. Without this the field read '0'
+		   followed by two letters of a three-letter name. */
+		if(inclVoice && voiceNr){
 			// first digit is voice #, subsequent two letters are part of short name
 			// remember that curParmVal is our index into modTargets, not an actual parameter number
-			valueAsText[off++]=(char)(voiceFromModTargValue(curParmVal) + '0');
+			valueAsText[off++]=(char)(voiceNr + '0');
 		}
 
 		const uint8_t name = pgm_read_byte(&modTargets[curParmVal].nameIdx);
@@ -1657,10 +1663,16 @@ void menu_repaintGeneric()
 				//  OFF
 				strcpy(&editDisplayBuffer[1][0], menuText_off);
 			} else {
-				memcpy(&editDisplayBuffer[0][9],PSTR("Voice"),5);
 				//**AUTOM - determine voice number to display for edit mode
 				// remember that curParmVal is our index into modTargets, not an actual parameter number
-				numtostru(&editDisplayBuffer[0][15], voiceFromModTargValue(curParmVal));
+				const uint8_t voiceNr = voiceFromModTargValue(curParmVal);
+				/* A target that belongs to no voice returns 0, and 0 is not a voice.
+				   Leave the field blank - the row was cleared to spaces above - rather
+				   than claim "Voice 0"; the bottom row already names the parameter. */
+				if(voiceNr) {
+					memcpy(&editDisplayBuffer[0][9],PSTR("Voice"),5);
+					numtostru(&editDisplayBuffer[0][15], voiceNr);
+				}
 				// display the full mod target
 				menu_displayModTargetFull(curParmVal);
 
@@ -3960,6 +3972,18 @@ uint8_t menu_clampParamValue(uint16_t paramNr, uint16_t value)
 
 #else
 		// TODO not implemented yet: limit the velocity/LFO target to the range of the voice (see #if 0 above)
+		/* Whether a host should be held to the target voice's range at all is a
+		   behaviour question and is left open - the panel encoder does it, and the
+		   host not doing it is what lets a host point an LFO at the FX dry/wet.
+		   What is not a question is the table bound: without it a write of 230-255
+		   was stored and then used to index a 230-entry array, first by
+		   sx_sendModTarget() on the same message and afterwards by every display of
+		   the parameter. The kit loader already applies exactly this rule to these
+		   two parameters at presetManager.c:435-438 and :921-924, mapping an index
+		   the table does not have to off, so this is that rule in the other path
+		   rather than a new one. */
+		if(newValue >= getNumModTargets())
+			return 0; // no such target: off, as the kit loader does
 #endif
 	}
 		break;

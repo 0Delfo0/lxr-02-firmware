@@ -75,7 +75,14 @@ void Ringmod_process(Ringmod *rm, int16_t *fxBuffer, int16_t* outL, int16_t* out
 			//*outL = val1>>16;
 			//*outR = val2>>16;
 
-			const int16_t wet = __QADD16(*outL, val1>>16);
+			/* The stereo branch above computes wet as the ringmod product alone.
+			   Folding *outL into it here made the bus content arrive twice: with
+			   dryWet at 1.0 the result was 2*(*outL) + product instead of
+			   *outL + product, so the whole dry mix was doubled on this path and
+			   the error scaled with dryWet (#19).  The dry reference is the summed
+			   pair and not the even sample alone (#20), and val1 above is already
+			   computed from it, so the two fixes compose here rather than choose. */
+			const int16_t wet = (int16_t)(val1>>16);
 			const int16_t dw = monoIn + __SSAT((wet - monoIn) * dryWet,16);
 			*outL = __QADD16(*outL, dw);
 			outL += 2;
