@@ -3972,6 +3972,18 @@ uint8_t menu_clampParamValue(uint16_t paramNr, uint16_t value)
 
 #else
 		// TODO not implemented yet: limit the velocity/LFO target to the range of the voice (see #if 0 above)
+		/* Whether a host should be held to the target voice's range at all is a
+		   behaviour question and is left open - the panel encoder does it, and the
+		   host not doing it is what lets a host point an LFO at the FX dry/wet.
+		   What is not a question is the table bound: without it a write of 230-255
+		   was stored and then used to index a 230-entry array, first by
+		   sx_sendModTarget() on the same message and afterwards by every display of
+		   the parameter. The kit loader already applies exactly this rule to these
+		   two parameters at presetManager.c:435-438 and :921-924, mapping an index
+		   the table does not have to off, so this is that rule in the other path
+		   rather than a new one. */
+		if(newValue >= getNumModTargets())
+			return 0; // no such target: off, as the kit loader does
 #endif
 	}
 		break;
