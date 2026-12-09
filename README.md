@@ -83,7 +83,15 @@ name keeps its `LXR` prefix because the updater searches for `LXR*.img`
 ([Core/Src/main.c:786](Core/Src/main.c#L786)) and reads 8.3 names only.
 
 The SysEx codec, CPU meter, plate reverb, freeze and feedback FM have host-side unit tests that run
-on your computer: `make -C tests/host` and `python3 tools/test_lxr_status.py`.
+on your computer: `make -C tests/host`, `python3 tools/test_lxr_status.py` and
+`python3 tools/test_ref_card.py`.
+
+Before a measurement on the device, `python3 tools/ref_card.py status` says whether the SD card would
+boot into the reference project of [test-project/](test-project/MANIFEST.md), and `reset` puts it back.
+The firmware autosaves the played pattern and the edit buffer into `/tmp` two seconds after any edit
+and restores them over the project at the next boot
+([Core/Src/main.c:946-950](Core/Src/main.c#L946)), so the project on the card is not by itself the
+state the unit comes up in.
 
 The FX bus has a plate reverb as FX type `rev`. See [docs/reverb.md](docs/reverb.md).
 
