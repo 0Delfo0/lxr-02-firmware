@@ -103,9 +103,23 @@ volatile static int8_t buttonHandler_armedAutomationStep = NO_STEP_SELECTED;
 
    activeParameters[] is indexed by id, so the two schemes have to meet
    somewhere, and this is the boundary - the same conversion the display path
-   already does at CortexParser.c:1030-1031. The frontPanel_sendData(MIDI_CC,
-   ...) calls in the disarm want the CC and are left as they are, which is why
-   buttonHandler_originalParameter[] keeps storing the CC.
+   already does at CortexParser.c:1030-1031. The conversion happens HERE, at
+   the arm, and buttonHandler_originalParameter[] then holds a parameter id.
+
+   It has to, because this is not the only writer of those two globals:
+   menu_parseKnobValue() (menu.c:4254,4266,4306,4336) stores paramNr, which
+   comes from the menuPages[] tables and is a parameter id - the
+   activeParameters[paramNr] read on the line beside it proves which. One pair
+   of globals, two producers; so either both store an id or the consumer
+   cannot know what it has. An earlier version of this fix converted in the
+   disarm instead, which is right for the arm's number and wrong for the
+   menu's: a pot turned while the step was held left an id in there and the
+   disarm subtracted one from it.
+
+   And frontPanel_sendData(MIDI_CC, ...) wants the id too, not the CC:
+   menu.c:4464 and :4490 pass one, and CortexParser.c:450 adds the offset at
+   the far end. So the resends below are correct with an id and were one too
+   high with a CC.
 
    Measured on the device on 2026-12-08 (#13): a lock whose target was
    PAR_COARSE4, id 14, stored 15 and the preview wrote id 15, PAR_FINE4. The
@@ -190,7 +204,7 @@ static void buttonHandler_armTimerActionStep(int8_t stepNr) {
     buttonHandler_originalValue[0] = activeParameters[id];
     activeParameters[id] = armedStep->param1Val;
 
-    buttonHandler_originalParameter[0] = armedStep->param1Nr;
+    buttonHandler_originalParameter[0] = id;
     buttonHandler_resetLock1 = 1;
   }
 
@@ -200,7 +214,7 @@ static void buttonHandler_armTimerActionStep(int8_t stepNr) {
     buttonHandler_originalValue[1] = activeParameters[id];
     activeParameters[id] = armedStep->param2Val;
 
-    buttonHandler_originalParameter[1] = armedStep->param2Nr;
+    buttonHandler_originalParameter[1] = id;
     buttonHandler_resetLock2 = 1;
   }
   ///////////////
@@ -230,17 +244,20 @@ static void buttonHandler_disarmTimerActionStep() {
     ///////
 		//revert to original sound
 		//make changes temporary while an automation step is armed - revert to original value
-		if (buttonHandler_resetLock1 == 1) {
-			activeParameters[buttonHandler_lockParamId(
-					(uint8_t)buttonHandler_originalParameter[0])] =
-					buttonHandler_originalValue[0];
-      // memcpy(activeParameters, buttonHandler_originalValue, NUM_PARAMS);
-		}
+		/* Slot 2 first, then slot 1. The two originals are captured in order by
+		   the arm above, so when both slots name the same parameter - which is
+		   what a pot turned twice on one held step leaves behind -
+		   originalValue[1] is the value slot 1 had just written, not the pre-arm
+		   one. They are a stack and unwinding them in order left p1Val in the
+		   live parameter for good; tests/emu/test_arm_lock_two_slots.c is that
+		   case. Reverse order is right whether or not the two collide. */
     if (buttonHandler_resetLock2 == 1) {
-      activeParameters[buttonHandler_lockParamId(
-          (uint8_t)buttonHandler_originalParameter[1])] =
+      activeParameters[buttonHandler_originalParameter[1]] =
           buttonHandler_originalValue[1];
-      // memcpy(activeParameters, buttonHandler_originalValue, NUM_PARAMS);
+		}
+		if (buttonHandler_resetLock1 == 1) {
+			activeParameters[buttonHandler_originalParameter[0]] =
+					buttonHandler_originalValue[0];
 		}
     /////////
 
@@ -280,6 +297,36 @@ static void buttonHandler_disarmTimerActionStep() {
     // }
 
     /////////
+		/* Slot 2 before slot 1, for the reason given at the direct restores
+		   above: the originals are a stack, so the last value sent to the
+		   engine has to be slot 1's. */
+    if (buttonHandler_resetLock2 == 1)
+    {
+      buttonHandler_resetLock2 = 0;
+
+      if (buttonHandler_originalParameter[1] != 0)
+      {
+        if (buttonHandler_originalParameter[1] < 128) // => Sound Parameter
+        {
+          frontPanel_sendData(MIDI_CC,
+          (uint8_t) (buttonHandler_originalParameter[1]),
+          buttonHandler_originalValue[1]);
+        }
+        else if (buttonHandler_originalParameter[1] >= 128 && (buttonHandler_originalParameter[1] < END_OF_SOUND_PARAMETERS)) // => Sound Parameter above 127
+        {
+          frontPanel_sendData(CC_2,
+          (uint8_t) (buttonHandler_originalParameter[1] - 128),
+          buttonHandler_originalValue[1]);
+        }
+        else
+        {
+          menu_parseGlobalParam(buttonHandler_originalParameter[1],
+          activeParameters[buttonHandler_originalParameter[1]]);
+        }
+        menu_repaintAll();
+      }
+		}
+
     if (buttonHandler_resetLock1 == 1)
     {
       buttonHandler_resetLock1 = 0;
@@ -307,33 +354,6 @@ static void buttonHandler_disarmTimerActionStep() {
         menu_repaintAll();
       }
     }
-
-    if (buttonHandler_resetLock2 == 1)
-    {
-      buttonHandler_resetLock2 = 0;
-
-      if (buttonHandler_originalParameter[1] != 0)
-      {
-        if (buttonHandler_originalParameter[1] < 128) // => Sound Parameter
-        {
-          frontPanel_sendData(MIDI_CC,
-          (uint8_t) (buttonHandler_originalParameter[1]),
-          buttonHandler_originalValue[1]);
-        }
-        else if (buttonHandler_originalParameter[1] >= 128 && (buttonHandler_originalParameter[1] < END_OF_SOUND_PARAMETERS)) // => Sound Parameter above 127
-        {
-          frontPanel_sendData(CC_2,
-          (uint8_t) (buttonHandler_originalParameter[1] - 128),
-          buttonHandler_originalValue[1]);
-        }
-        else
-        {
-          menu_parseGlobalParam(buttonHandler_originalParameter[1],
-          activeParameters[buttonHandler_originalParameter[1]]);
-        }
-        menu_repaintAll();
-      }
-		}
 		return;
 	}
 
