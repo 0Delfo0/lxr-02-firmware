@@ -105,13 +105,19 @@ IN_ITCM_RAM void FxBus_process(int16_t *fxBuffer, int16_t* outL,int16_t* outR,in
 		}
 		else
 		{
-			int32_t* in = (int32_t*)fxBuffer;
+			/* One DAC channel.  The send is interleaved stereo and the pan is
+			   applied on the way in (mixer.c:342), so a voice panned hard right
+			   exists only in the odd samples; taking the low halfword of the packed
+			   add dropped it and that voice was silent.  Sum the pair, saturating,
+			   which is the idiom the delay's mono feed already uses (Delay.c:288).
+			   Reading the send through an int32_t* also assumed a 4-byte alignment
+			   the int16_t* does not carry. */
+			const int16_t* in = fxBuffer;
 			for(uint8_t i=0;i<size;i++)
 			{
-				*out =  __QADD16(*out, *in);
-				out +=2;
-				in++;
-
+				*out = __QADD16(*out, (int16_t)__QADD16(in[0], in[1]));
+				out += 2;
+				in += 2;
 			}
 		}
 	}

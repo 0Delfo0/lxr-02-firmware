@@ -157,8 +157,15 @@ void Compressor_process(Compressor *c, int16_t *fxBuffer,int16_t* outL, int16_t*
 		for(uint8_t i=0; i<size;i++)
 		{
 			const uint8_t idx1 = i*2;
+			/* One DAC channel: the send is interleaved stereo and the pan is
+			   applied on the way in (mixer.c:342), so reading idx1 alone dropped
+			   everything panned right - from the detector as well as from the
+			   output, so a voice panned hard right was silent and did not even
+			   duck the others.  Sum the pair, saturating, which is the idiom the
+			   delay's mono feed already uses (Delay.c:288). */
+			const int16_t monoIn = (int16_t)__QADD16(fxBuffer[idx1], fxBuffer[idx1+1]);
 			//--- Compressor ---
-			float in = fxBuffer[idx1]/32768.f;
+			float in = monoIn/32768.f;
 			double peak = fabs(in);
 
 			//value over thresh
@@ -182,11 +189,11 @@ void Compressor_process(Compressor *c, int16_t *fxBuffer,int16_t* outL, int16_t*
 			   product can exceed what an int16_t holds; the narrowing then
 			   keeps the low 16 bits and a peak comes out with its sign
 			   flipped. */
-			left[i]  = __SSAT(fxBuffer[idx1] * gr * c->markupGain, 16);//gain;
+			left[i]  = __SSAT(monoIn * gr * c->markupGain, 16);//gain;
 
 
 			//--- Output transfer ---
-			const int16_t dw = fxBuffer[idx1] + __SSAT((left[i] - fxBuffer[idx1]) * dryWet,16);
+			const int16_t dw = monoIn + __SSAT((left[i] - monoIn) * dryWet,16);
 			*outL = __QADD16(*outL, dw);
 			outL += 2;
 		}

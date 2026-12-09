@@ -398,9 +398,15 @@ static void processChunk(Reverb *r, const int16_t *in, int16_t *out, uint32_t fr
 	}
 	else
 	{
+		/* One DAC channel.  The tail already carries both halves - the tank input
+		   sums them at :374 and :355 - but the dry term took the left channel
+		   only, and the pan is applied on the way in (mixer.c:342), so a voice
+		   panned hard right reached the reverb and never reached the dry.  Sum
+		   the pair, saturating, as the delay's mono feed does (Delay.c:288). */
 		for(uint32_t i = 0; i < frames; i++)
 		{
-			mixOut(&out[2 * i], in[2 * i], (wetL[i] + wetR[i]) * (0.5f * gain), dryWet);
+			mixOut(&out[2 * i], sat16((int32_t)in[2 * i] + in[2 * i + 1]),
+			       (wetL[i] + wetR[i]) * (0.5f * gain), dryWet);
 		}
 	}
 }
@@ -409,10 +415,23 @@ void Reverb_process(Reverb *r, const int16_t *fxBuffer, int16_t *out, uint16_t s
 {
 	if(r->type == REVERB_OFF)
 	{
-		// same as FX_OFF: add the dry bus (mono routing: left bus channel only)
-		const uint32_t step = channels == 2 ? 1u : 2u;
-		for(uint32_t i = 0; i < 2u * size; i += step)
-			out[i] = sat16((int32_t)out[i] + fxBuffer[i]);
+		// same as FX_OFF: add the dry bus
+		if(channels == 2)
+		{
+			for(uint32_t i = 0; i < 2u * size; i++)
+				out[i] = sat16((int32_t)out[i] + fxBuffer[i]);
+		}
+		else
+		{
+			/* One DAC channel.  Stepping by two kept the left channel of the send
+			   only, and the pan is applied on the way in (mixer.c:342), so a voice
+			   panned hard right was silent - the comment that used to sit above
+			   this loop described that as the intent and it is not.  Sum the pair,
+			   saturating, which is the idiom the delay's mono feed already uses
+			   (Delay.c:288). */
+			for(uint32_t i = 0; i < 2u * size; i += 2u)
+				out[i] = sat16((int32_t)out[i] + sat16((int32_t)fxBuffer[i] + fxBuffer[i + 1]));
+		}
 		return;
 	}
 	if(r->clearPending) Reverb_clear(r);

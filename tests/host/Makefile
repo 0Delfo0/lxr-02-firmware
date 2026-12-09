@@ -19,14 +19,29 @@ CFLAGS  ?= -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined
 CFLAGS  += -I$(ROOT)/Core/Inc -funsigned-char $(FP16)
 BUILD   := build
 
+# The four FX sources that need the CMSIS saturating intrinsics (__QADD16,
+# __SSAT, __PKHBT) get them from the render harness's shim, the same one
+# test/engine/build.sh uses, so there is one definition of them in the tree.
+# They are original firmware code and do not compile warning-free, so they are
+# built with -w and only the test file carries -Werror. _GNU_SOURCE is for M_PI,
+# which 1PoleLp.h uses and which is not in standard C11.
+FXINC  := -I$(ROOT)/test/engine/shim -I$(ROOT)/Drivers/CMSIS/Include \
+          -I$(ROOT)/Drivers/CMSIS/Device/ST/STM32F7xx/Include \
+          -I$(ROOT)/Drivers/STM32F7xx_HAL_Driver/Inc
+FXDEFS := -DSTM32F765xx -DUSE_HAL_DRIVER -D_GNU_SOURCE \
+          -include $(ROOT)/test/engine/shim/host_cmsis.h
+FXOBJ  := $(BUILD)/fx_Distortion.o $(BUILD)/fx_Compressor.o $(BUILD)/fx_Ringmod.o \
+          $(BUILD)/fx_Delay.o $(BUILD)/fx_FxRamBuffer.o $(BUILD)/fx_1PoleLp.o
+
 .PHONY: test clean
-test: $(BUILD)/test_sysex_codec $(BUILD)/test_cpu_meter $(BUILD)/test_reverb $(BUILD)/test_freeze $(BUILD)/test_feedback_fm $(BUILD)/test_seq_condition
+test: $(BUILD)/test_sysex_codec $(BUILD)/test_cpu_meter $(BUILD)/test_reverb $(BUILD)/test_freeze $(BUILD)/test_feedback_fm $(BUILD)/test_seq_condition $(BUILD)/test_fx_mono
 	./$(BUILD)/test_sysex_codec
 	./$(BUILD)/test_cpu_meter
 	./$(BUILD)/test_reverb
 	./$(BUILD)/test_freeze
 	./$(BUILD)/test_feedback_fm
 	./$(BUILD)/test_seq_condition
+	./$(BUILD)/test_fx_mono
 
 $(BUILD)/test_feedback_fm: test_feedback_fm.c $(ROOT)/Core/Src/Soundengine/DSPAudio/FeedbackFm.c $(ROOT)/Core/Inc/Soundengine/DSPAudio/FeedbackFm.h $(ROOT)/Core/Inc/Preset/KitEngineFormat.h $(ROOT)/Core/Src/Sysex/SysexCodec.c
 	@mkdir -p $(BUILD)
@@ -51,6 +66,22 @@ $(BUILD)/test_reverb: test_reverb.c $(ROOT)/Core/Src/Soundengine/DSPAudio/FX/Rev
 $(BUILD)/test_freeze: test_freeze.c $(ROOT)/Core/Src/Soundengine/DSPAudio/FX/Freeze.c $(ROOT)/Core/Inc/Soundengine/DSPAudio/FX/Freeze.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ test_freeze.c $(ROOT)/Core/Src/Soundengine/DSPAudio/FX/Freeze.c -lm
+
+$(BUILD)/fx_1PoleLp.o: $(ROOT)/Core/Src/Soundengine/DSPAudio/1PoleLp.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -w $(FXINC) $(FXDEFS) -c -o $@ $<
+
+$(BUILD)/fx_%.o: $(ROOT)/Core/Src/Soundengine/DSPAudio/FX/%.c
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -w $(FXINC) $(FXDEFS) -c -o $@ $<
+
+# ST's core_cm7.h casts between uint32_t and pointers, which is exact on the
+# 32-bit target and a warning on a 64-bit host. The test file keeps -Werror for
+# its own code; these two are the vendor header's and are not about this test.
+$(BUILD)/test_fx_mono: test_fx_mono.c $(FXOBJ)
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast \
+	      $(FXINC) $(FXDEFS) -o $@ test_fx_mono.c $(FXOBJ) -lm
 
 clean:
 	rm -rf $(BUILD)
