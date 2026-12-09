@@ -14,7 +14,9 @@
  *
  * Two paths run during that gesture and they have to be told apart:
  *   - CortexParser.c:456-459 suppresses midiParser_ccHandler() while a step is
- *     armed, so the live sound must NOT follow the pot;
+ *     armed, so the sound ENGINE does not take the value - the edit buffer does
+ *     follow the pot, which is how the value being locked is visible, and the
+ *     release reverts it;
  *   - seq_recordAutomation() (sequencer.c:2564-2583) writes the held step's
  *     slot instead;
  *   - and buttonHandler_armTimerActionStep() (buttonHandler.c:186-203) may
@@ -125,12 +127,17 @@ int main(void)
 	       PAR_TARGET - 1, s_before[PAR_TARGET - 1], s_armed[PAR_TARGET - 1],
 	       s_pot[PAR_TARGET - 1], s_after[PAR_TARGET - 1]);
 
-	/* 1. the live sound must not follow the pot while a step is armed: that is
-	      what CortexParser.c:456 is for, and it is how a lock stays a lock */
-	if (s_pot[PAR_TARGET] != s_armed[PAR_TARGET]) {
-		printf("FAIL - id %d followed the pot while the step was armed "
-		       "(%u -> %u): the lock was applied to the live sound\n",
-		       PAR_TARGET, s_armed[PAR_TARGET], s_pot[PAR_TARGET]);
+	/* 1. Positive control, and it is the one that says the gesture happened at
+	      all: the edit buffer HAS to follow the pot while the step is held,
+	      because that is how the value being locked is visible on the display.
+	      What CortexParser.c:456-459 suppresses is midiParser_ccHandler(), so
+	      the sound engine is not asked to take the value - the buffer still
+	      moves, and the release reverts it. If this check fails the pot reached
+	      nothing and every reading below is about an empty gesture. */
+	if (s_pot[PAR_TARGET] == s_armed[PAR_TARGET]) {
+		printf("FAIL - id %d did not follow the pot while the step was held "
+		       "(still %u): the gesture reached nothing\n",
+		       PAR_TARGET, s_pot[PAR_TARGET]);
 		failures++;
 	}
 
