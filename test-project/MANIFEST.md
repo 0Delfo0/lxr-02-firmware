@@ -16,6 +16,23 @@ test was run four times, and the largest single cause was two clock-synced LFOs 
 voice being measured in whatever kit happened to be loaded. Here nothing modulates anything
 unless the test asks for it, and every value is written down.
 
+## Loading this project is not enough on its own (issue #143)
+
+These files are the first of three things the firmware reads at boot, and the other two win.
+`main.c:874` loads the project named by `/proj.idx`; `main.c:946` then loads every `.snd`,
+`.pat` and `.sng` in `/tmp` **over** it, slot by slot; `main.c:948` and `:950` load
+`/tmp/tmp.snd` and `/tmp/tmp.pat` over the edit buffer and the played pattern. And
+`preset_processTimer()` (`presetManager.c:794-804`) writes those two files 2000 ms after any
+edit, with nothing on the display to say so.
+
+So a session's gestures become the next session's starting state, and this project is not the
+starting state unless `/tmp` is empty. On 2026-12-09 `/tmp/tmp.pat` on the test card still held
+two parameter locks made the day before, through two power cycles and two firmware flashes,
+while `/proj63` was byte-identical to these files the whole time.
+
+`python3 tools/ref_card.py status` says what a card would boot into and exits non-zero if it is
+not this project; `reset` puts it back, and `deploy-to-sd.sh` runs that on every deploy.
+
 ## Properties this project guarantees
 
 | | |
@@ -204,12 +221,12 @@ All 247 of them, in parameter id order.
 | 146 | `PAR_VELO_MOD_AMT_4` | **0** | 0-127 | no velocity modulation |
 | 147 | `PAR_VELO_MOD_AMT_5` | **0** | 0-127 | no velocity modulation |
 | 148 | `PAR_VELO_MOD_AMT_6` | **0** | 0-127 | no velocity modulation |
-| 149 | `PAR_VEL_DEST_1` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 150 | `PAR_VEL_DEST_2` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 151 | `PAR_VEL_DEST_3` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 152 | `PAR_VEL_DEST_4` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 153 | `PAR_VEL_DEST_5` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 154 | `PAR_VEL_DEST_6` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
+| 149 | `PAR_VEL_DEST_1` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 150 | `PAR_VEL_DEST_2` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 151 | `PAR_VEL_DEST_3` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 152 | `PAR_VEL_DEST_4` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 153 | `PAR_VEL_DEST_5` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 154 | `PAR_VEL_DEST_6` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
 | 155 | `PAR_WAVE_LFO1` | **0** | 0-7 | sine; irrelevant with the amount at 0 |
 | 156 | `PAR_WAVE_LFO2` | **0** | 0-7 | sine; irrelevant with the amount at 0 |
 | 157 | `PAR_WAVE_LFO3` | **0** | 0-7 | sine; irrelevant with the amount at 0 |
@@ -222,12 +239,12 @@ All 247 of them, in parameter id order.
 | 164 | `PAR_VOICE_LFO4` | **1** | 1-6 | voice 1; irrelevant with the amount at 0, and the minimum of the range |
 | 165 | `PAR_VOICE_LFO5` | **1** | 1-6 | voice 1; irrelevant with the amount at 0, and the minimum of the range |
 | 166 | `PAR_VOICE_LFO6` | **1** | 1-6 | voice 1; irrelevant with the amount at 0, and the minimum of the range |
-| 167 | `PAR_TARGET_LFO1` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 168 | `PAR_TARGET_LFO2` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 169 | `PAR_TARGET_LFO3` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 170 | `PAR_TARGET_LFO4` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 171 | `PAR_TARGET_LFO5` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
-| 172 | `PAR_TARGET_LFO6` | **0** | 0-228 | modTargets index 0 is PAR_NONE: no destination |
+| 167 | `PAR_TARGET_LFO1` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 168 | `PAR_TARGET_LFO2` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 169 | `PAR_TARGET_LFO3` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 170 | `PAR_TARGET_LFO4` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 171 | `PAR_TARGET_LFO5` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
+| 172 | `PAR_TARGET_LFO6` | **0** | 0-229 | modTargets index 0 is PAR_NONE: no destination |
 | 173 | `PAR_RETRIGGER_LFO1` | **0** | 0-6 | no retrigger |
 | 174 | `PAR_RETRIGGER_LFO2` | **0** | 0-6 | no retrigger |
 | 175 | `PAR_RETRIGGER_LFO3` | **0** | 0-6 | no retrigger |

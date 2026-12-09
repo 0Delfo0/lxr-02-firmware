@@ -8,6 +8,11 @@ Run it after loading the reference project. The expected values come from the
 same rule tables tools/make_ref_project.py writes the files from, so this
 compares the device against the repository and not against a second opinion.
 
+This reads the *kit*, which carries no parameter locks. The pattern is the other
+half, and it is where a previous session's state survives: tools/ref_card.py
+checks the card the unit boots from and compares a SysEx pattern dump against
+the checked-in bytes (issue #143).
+
 SPDX-License-Identifier: GPL-3.0-only
 """
 
