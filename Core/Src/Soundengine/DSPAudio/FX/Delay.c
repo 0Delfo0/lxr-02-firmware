@@ -205,23 +205,31 @@ void Delay_processPingPong(Delay *d, int16_t *fxBuffer,int16_t* outL, int16_t* o
 			int16_t wet =  outL;
 			int16_t wet2 =  outR;
 
-			x = __PKHBT(__SSAT(fxBuffer[idx1] + __SSAT((wet - fxBuffer[idx1]) * dryWet,16),16),   __SSAT(fxBuffer[idx2] + __SSAT((wet2 - fxBuffer[idx2]) * dryWet,16),16), 16);
 			//LERP dryWet
 			if (channels == 2)
       {
+        x = __PKHBT(__SSAT(fxBuffer[idx1] + __SSAT((wet - fxBuffer[idx1]) * dryWet,16),16),   __SSAT(fxBuffer[idx2] + __SSAT((wet2 - fxBuffer[idx2]) * dryWet,16),16), 16);
         *stereoOut = __QADD16(*stereoOut, x);
         stereoOut++;
       }
       else
       {
-        /* One DAC channel: write the low half and step over the pair, which is
-           what the int16_t* + 2 in Distortion.c's mono branch does. Reading
-           *stereoOut as int32_t to get there is undefined - the pointer is only
-           2-byte aligned here, which is what UBSan reported - and the packed
-           add's upper half was discarded anyway. A 16-bit saturating add stores
-           the same value with nothing undefined. */
+        /* One DAC channel: both halves are summed, dry and wet.  The send is
+           interleaved stereo with the pan applied on the way in (mixer.c:342),
+           so taking the low half of the packed mix dropped everything panned
+           right; and because the two ping-pong lines are fed separately at
+           :187 and :194, it also threw away the second tap, which is the whole
+           point of the effect.  Summing keeps both.
+             Write the low half and step over the pair, which is what the
+           int16_t* + 2 in Distortion.c's mono branch does. Reading *stereoOut
+           as int32_t to get there is undefined - the pointer is only 2-byte
+           aligned here, which is what UBSan reported - and the packed add's
+           upper half was discarded anyway. */
+        const int16_t dry = (int16_t)__QADD16(fxBuffer[idx1], fxBuffer[idx2]);
+        const int16_t w   = (int16_t)__QADD16(wet, wet2);
+        const int16_t dw  = (int16_t)__SSAT(dry + __SSAT((w - dry) * dryWet,16), 16);
         int16_t *monoOut = (int16_t*)stereoOut;
-        *monoOut = (int16_t)__SSAT((int32_t)*monoOut + (int16_t)x, 16);
+        *monoOut = (int16_t)__SSAT((int32_t)*monoOut + dw, 16);
         stereoOut++;
       }
 
@@ -299,7 +307,17 @@ void Delay_process(Delay *d, int16_t *fxBuffer,int16_t* outL, int16_t* outR, uin
     int16_t wet =  out;
     int16_t wet2 =  out;
 
-    x = __PKHBT(__SSAT(fxBuffer[idx1] + __SSAT((wet - fxBuffer[idx1]) * dryWet,16),16),   __SSAT(fxBuffer[idx2] + __SSAT((wet2 - fxBuffer[idx2]) * dryWet,16),16), 16);
+    /* With one DAC channel only the low half of this mix is written, and its
+       dry term was fxBuffer[idx1] - the left channel.  The send is interleaved
+       stereo with the pan applied on the way in (mixer.c:342), so a voice
+       panned hard right was audible in the delay's tail, which is fed with
+       both halves at :288, and absent from the dry.  Sum the pair for the dry
+       term too, saturating, which is that same idiom.  In stereo the term is
+       unchanged. */
+    const int16_t dry1 = channels == 2 ? fxBuffer[idx1]
+                                       : (int16_t)__QADD16(fxBuffer[idx1], fxBuffer[idx2]);
+
+    x = __PKHBT(__SSAT(dry1 + __SSAT((wet - dry1) * dryWet,16),16),   __SSAT(fxBuffer[idx2] + __SSAT((wet2 - fxBuffer[idx2]) * dryWet,16),16), 16);
     //LERP dryWet
     if (channels == 2)
     {

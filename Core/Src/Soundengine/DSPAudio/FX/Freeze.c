@@ -43,6 +43,17 @@ static inline int16_t sat16(int32_t v)
 	return (int16_t)v;
 }
 
+/* One DAC channel: the send is interleaved stereo and the pan is applied on
+   the way in (mixer.c:342), so the odd sample is the only place a voice panned
+   right exists.  Sum the pair, saturating, which is the idiom the delay's mono
+   feed already uses (Delay.c:288).  Used for what is recorded into the loop as
+   well as for the dry term: a mono freeze that recorded the left channel only
+   played back a loop with everything panned right missing from it. */
+static inline int16_t monoIn(const int16_t *in)
+{
+	return sat16((int32_t)in[0] + in[1]);
+}
+
 static inline float clampf(float v, float lo, float hi)
 {
 	return v < lo ? lo : (v > hi ? hi : v);
@@ -540,7 +551,7 @@ static void renderSegment(Freeze *f, const int16_t *in, int16_t *out, uint32_t n
 		else
 		{
 			for(uint32_t i = 0; i < n; i++)
-				buf[(now + i) & mask] = (__fp16)(float)in[2 * i];
+				buf[(now + i) & mask] = (__fp16)(float)monoIn(&in[2 * i]);
 		}
 	}
 
@@ -555,7 +566,7 @@ static void renderSegment(Freeze *f, const int16_t *in, int16_t *out, uint32_t n
 		}
 		else for(uint32_t i = 0; i < n; i++)
 		{
-			wl[i] = lv * (float)in[2 * i];
+			wl[i] = lv * (float)(stereo ? in[2 * i] : monoIn(&in[2 * i]));
 			wr[i] = stereo ? lv * (float)in[2 * i + 1] : 0.f;
 			lv += ls;
 		}
@@ -580,7 +591,7 @@ static void renderSegment(Freeze *f, const int16_t *in, int16_t *out, uint32_t n
 		for(uint32_t i = 0; i < n; i++)
 		{
 			const float k = dryWet * m;
-			const float dl = (float)in[2 * i];
+			const float dl = (float)(stereo ? in[2 * i] : monoIn(&in[2 * i]));
 			const float vl = clampf(dl + (wl[i] - dl) * k, -32768.f, 32767.f);
 			out[2 * i] = sat16((int32_t)out[2 * i] + (int32_t)vl);
 			if(stereo)
@@ -661,7 +672,7 @@ void Freeze_process(Freeze *f, const int16_t *in, int16_t *out, uint32_t frames,
 		{
 			for(uint32_t i = 0; i < frames; i++)
 			{
-				const int16_t l = in[2 * i];
+				const int16_t l = monoIn(&in[2 * i]);
 				if(rec) buf[(now + i) & mask] = (__fp16)(float)l;
 				out[2 * i] = sat16((int32_t)out[2 * i] + l);
 			}
