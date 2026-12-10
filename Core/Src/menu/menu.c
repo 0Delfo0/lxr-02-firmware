@@ -3155,6 +3155,16 @@ void menu_resetSaveParameters()
 // if its the global menu, and there are multiple pages will toggle to the next page
 void menu_switchSubPage(uint8_t subPageNr, uint8_t toggle)
 {
+	/* menuPages has NUM_SUB_PAGES rows and menuIndex packs the sub-page in five
+	   bits (MASK_PAGE 0xf8, PAGE_SHIFT 3), so an out-of-range number is not
+	   merely wrong - it is read back as 0 to 31 and every reader of
+	   menuPages[menu_activePage][activePage] indexes past a table of 8.
+	   CC2_FX_TYPE writes fxBus.fxType = value.itg unclamped and calls this with
+	   it (MidiParser.c:1370-1383), and value.itg is msg.data2, so a value of
+	   127 arrives here and is read back as 31. One guard here covers that and
+	   the two panel callers in buttonHandler.c as well. */
+	if(subPageNr >= NUM_SUB_PAGES)
+		subPageNr = 0;
 	//leave edit mode if active
 	editModeActive = 0;
 
