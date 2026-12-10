@@ -177,7 +177,13 @@ void Compressor_process(Compressor *c, int16_t *fxBuffer,int16_t* outL, int16_t*
 			gr = dB2lin(gr);
 			//debugWatch = gr;
 
-			left[i]  = fxBuffer[idx1] * gr * c->markupGain;//gain;
+			/* Saturate as the stereo branch above does. left[] is int16_t and
+			   markupGain is 1 + g*2, so it reaches 3 while gr is at most 1
+			   (overdB is clamped to >= 0, so env >= 0 and dB2lin(gr) <= 1):
+			   the product leaves int16_t range for any sample above 10922,
+			   about -9.5 dBFS. The narrowing then keeps the low 16 bits, so a
+			   positive peak comes out negative. */
+			left[i]  = __SSAT(fxBuffer[idx1] * gr * c->markupGain, 16);//gain;
 
 
 			//--- Output transfer ---
