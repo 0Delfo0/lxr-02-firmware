@@ -34,7 +34,7 @@ FXOBJ  := $(BUILD)/fx_Distortion.o $(BUILD)/fx_Compressor.o $(BUILD)/fx_Ringmod.
           $(BUILD)/fx_Delay.o $(BUILD)/fx_FxRamBuffer.o $(BUILD)/fx_1PoleLp.o
 
 .PHONY: test clean
-test: $(BUILD)/test_sysex_codec $(BUILD)/test_cpu_meter $(BUILD)/test_reverb $(BUILD)/test_freeze $(BUILD)/test_feedback_fm $(BUILD)/test_seq_condition $(BUILD)/test_fx_mono
+test: $(BUILD)/test_sysex_codec $(BUILD)/test_cpu_meter $(BUILD)/test_reverb $(BUILD)/test_freeze $(BUILD)/test_feedback_fm $(BUILD)/test_seq_condition $(BUILD)/test_fx_mono $(BUILD)/test_usb_midi_in
 	./$(BUILD)/test_sysex_codec
 	./$(BUILD)/test_cpu_meter
 	./$(BUILD)/test_reverb
@@ -42,6 +42,7 @@ test: $(BUILD)/test_sysex_codec $(BUILD)/test_cpu_meter $(BUILD)/test_reverb $(B
 	./$(BUILD)/test_feedback_fm
 	./$(BUILD)/test_seq_condition
 	./$(BUILD)/test_fx_mono
+	./$(BUILD)/test_usb_midi_in
 
 $(BUILD)/test_feedback_fm: test_feedback_fm.c $(ROOT)/Core/Src/Soundengine/DSPAudio/FeedbackFm.c $(ROOT)/Core/Inc/Soundengine/DSPAudio/FeedbackFm.h $(ROOT)/Core/Inc/Preset/KitEngineFormat.h $(ROOT)/Core/Src/Sysex/SysexCodec.c
 	@mkdir -p $(BUILD)
@@ -82,6 +83,17 @@ $(BUILD)/test_fx_mono: test_fx_mono.c $(FXOBJ)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -Wno-int-to-pointer-cast -Wno-pointer-to-int-cast \
 	      $(FXINC) $(FXDEFS) -o $@ test_fx_mono.c $(FXOBJ) -lm
+
+# The USB receive path as the device runs it: ST's class driver, the interface
+# file and the queue. Vendor code, so -w here too, and gnu11 for its asm.
+USBLIB := $(ROOT)/Middlewares/JS/STM32_USB_Device_Library
+USBINC := -I$(ROOT)/USB_DEVICE_MIDI/App -I$(ROOT)/USB_DEVICE_MIDI/Target -I$(USBLIB)/Core/Inc -I$(USBLIB)/Class/CDC/Inc
+USBSRC := $(USBLIB)/Class/CDC/Src/usbd_cdc.c $(ROOT)/USB_DEVICE_MIDI/App/usbd_cdc_if.c \
+          $(ROOT)/Core/Src/Soundengine/USB/usb_manager.c
+
+$(BUILD)/test_usb_midi_in: test_usb_midi_in.c $(USBSRC) $(ROOT)/Core/Inc/Soundengine/USB/usb_manager.h
+	@mkdir -p $(BUILD)
+	$(CC) $(CFLAGS) -std=gnu11 -w $(FXINC) $(USBINC) $(FXDEFS) -o $@ test_usb_midi_in.c $(USBSRC)
 
 clean:
 	rm -rf $(BUILD)
