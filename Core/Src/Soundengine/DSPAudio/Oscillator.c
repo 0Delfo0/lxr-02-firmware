@@ -37,9 +37,10 @@ static __inline int freqToMidiNote(const float f)
 	   instrument's range, and __CLZ(0) is undefined. On this core the
 	   instruction answers 32, so fast_log2 returned (uint8_t)(31-32) = 255,
 	   this returned 12*255+70 = 3130, and freqToTableIndex() truncated that to
-	   wavetable row 4. 58 is the smallest value that gives the same row
-	   (58/12 = 4), so the device sounds exactly as before with no undefined
-	   behaviour.
+	   wavetable row 4, because 260 does not fit in the uint8_t it returns.
+	   Any value from 48 to 59 gives row 4 through the /12 below, and
+	   freqToMidiNote() has no other caller, so returning 58 leaves the
+	   selected row exactly as it has always been on the device.
 	     It is not cosmetic. A host build of this engine got 1877271063 from
 	   __builtin_clz(0) and chose row 5, so test/engine's render disagreed with
 	   the hardware for every oscillator below A4 - which is what made that

@@ -627,7 +627,7 @@ void buttonHandler_muteVoice(uint8_t voice, uint8_t isMuted) {
 
 	frontPanel_sendData(SEQ_CC, isMuted ? SEQ_MUTE_TRACK : SEQ_UNMUTE_TRACK, voice);
 
-	//muted tracks are lit
+	//unmuted tracks are lit: the argument is the complement of the muted mask
 	if (menu_muteModeActive) {
 		led_setActiveVoiceLeds((uint8_t) (~buttonHandler_mutedVoices));
 	}
