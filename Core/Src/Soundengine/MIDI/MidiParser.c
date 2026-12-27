@@ -2043,9 +2043,6 @@ void midiParser_parseUartData(unsigned char data)
 			midiMsg_tmp.status = data;
 			switch(data)
       {
-        case MIDI_CLOCK:
-          parseMsg = 1;
-          break;  
 			  case SYSEX_START: /*  Get into sysex receive mode. any more bytes received until this status changes are considered
 							                to be sysex data. we still need to parse this sysex start, in case we are routing it */
           parserState = SYSEX_DATA;
@@ -2062,13 +2059,15 @@ void midiParser_parseUartData(unsigned char data)
           }
           else
           {
-            // spurious sysex end msg received. ignore it
+            /* Spurious sysex end: nothing to pass on. It still ends whatever was
+               being received, or the data bytes that follow would complete a
+               message whose status is this 0xF7. */
+            parserState = MIDI_STATUS;
+            midiMsg_tmp.bits.length = 0;
           }
           break;
         /* 1 byte payload messages */
         case MIDI_SONG_SEL:		  // passthru only
-          parseMsg = 1;
-          break; 
         case MIDI_MTC_QFRAME: 	// mtc chunk
           parserState = MIDI_DATA1; 	  // we expect the nugget of mtc frame info
           midiMsg_tmp.bits.length = 1;  // we expect 1 data byte
@@ -2079,7 +2078,8 @@ void midiParser_parseUartData(unsigned char data)
           break;
         default: /* 0 byte payload messages (we will assume that any system message
                     other than those above has 0 byte payload) */
-          // midiMsg_tmp.bits.length = 0;
+          parserState = MIDI_STATUS; // also when it cuts a sysex short
+          midiMsg_tmp.bits.length = 0;
           parseMsg = 1;
           break;
 			}
@@ -2148,6 +2148,11 @@ void midiParser_parseUartData(unsigned char data)
       parserState = MIDI_STATUS;  // next byte should be a new message, or we don't care about it
     midiMsg_tmp.bits.source = midiSourceMIDI;
     midiParser_parseMidiMessage(midiMsg_tmp);
+    /* A system common message ends running status. With the length at 0 the data
+       bytes that follow are ignored until the next status byte; the length of
+       this message would otherwise be applied to the channel message before it. */
+    if((midiMsg_tmp.status & 0xF0) == 0xF0)
+      midiMsg_tmp.bits.length = 0;
     parseMsg = 0;
   }
 
