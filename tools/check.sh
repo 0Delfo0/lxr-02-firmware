@@ -60,7 +60,10 @@ if command -v cppcheck > /dev/null && [ -f "$OUT/fw/compile_commands.json" ]; th
 	while read -r f; do [ -f "$f" ] && filters+=("--file-filter=*$f"); done \
 		< <(git diff --name-only main -- 'Core/*.c' 'USB_DEVICE_MIDI/*.c')
 	if [ ${#filters[@]} -gt 0 ]; then
-		cppcheck -q -j4 --enable=warning,portability --project="$OUT/fw/compile_commands.json" "${filters[@]}" 2> "$OUT/cppcheck.log" > /dev/null
+		# it does not know the compiler, and stops at CMSIS's #error without these
+		cppcheck -q -j4 --enable=warning,portability -D__GNUC__=14 -D__ARM_ARCH_7EM__=1 -D__ARM_FP=14 \
+			-D__VFP_FP__=1 --suppress='*:Drivers/*' --suppress='*:Middlewares/*' \
+			--project="$OUT/fw/compile_commands.json" "${filters[@]}" 2> "$OUT/cppcheck.log" > /dev/null
 		echo
 		echo "cppcheck: $(grep -cE ': (error|warning|portability):' "$OUT/cppcheck.log") remark(s) in ${#filters[@]} file(s), $OUT/cppcheck.log"
 	fi
