@@ -2147,12 +2147,15 @@ void midiParser_parseUartData(unsigned char data)
     if(parserState != SYSEX_DATA) // we are still in sysex receive mode
       parserState = MIDI_STATUS;  // next byte should be a new message, or we don't care about it
     midiMsg_tmp.bits.source = midiSourceMIDI;
-    midiParser_parseMidiMessage(midiMsg_tmp);
+    const MidiMsg msg = midiMsg_tmp;
     /* A system common message ends running status. With the length at 0 the data
        bytes that follow are ignored until the next status byte; the length of
-       this message would otherwise be applied to the channel message before it. */
+       this message would otherwise be applied to the channel message before it.
+       Before the call and not after: a program change can load a kit, which reads
+       MIDI in between, and midiMsg_tmp is then already the next message. */
     if((midiMsg_tmp.status & 0xF0) == 0xF0)
       midiMsg_tmp.bits.length = 0;
+    midiParser_parseMidiMessage(msg);
     parseMsg = 0;
   }
 
