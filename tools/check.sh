@@ -9,7 +9,8 @@
 #   host        tests/host with ASan and UBSan
 #   tools       the tests of the Python tools, and docs/params.json is up to date
 #   emu-gcc, emu-clang   tests/emu, where the tree has it (branch 33)
-# Then cppcheck and clang-tidy, if installed, read the .c files that differ from main.
+# Then cppcheck and clang-tidy, if installed, read the .c files the branch changed since
+# it left main, or upstream/main if that is nearer.
 # Their remarks on lines the branch changed are shown, and fail nothing; the rest is in
 # build/check/analysis.log. A check whose files the tree does not have is left out.
 #
@@ -62,7 +63,13 @@ GCC="${ARM_TOOLCHAIN_DIR:+$ARM_TOOLCHAIN_DIR/}arm-none-eabi-gcc"
 "$GCC" --version | head -1
 grep -A4 '^Memory region' "$OUT/firmware.log"
 
-mapfile -t changed < <(git diff --name-only --diff-filter=d main -- 'Core/*.c' 'USB_DEVICE_MIDI/*.c')
+base=main; nearest=
+for b in main upstream/main; do
+	from="$(git merge-base HEAD "$b" 2> /dev/null)" || continue
+	n="$(git rev-list --count "$from..HEAD")"
+	if [ -z "$nearest" ] || [ "$n" -lt "$nearest" ]; then nearest=$n; base=$from; fi
+done
+mapfile -t changed < <(git diff --name-only --diff-filter=d "$base" -- 'Core/*.c' 'USB_DEVICE_MIDI/*.c')
 if [ ${#changed[@]} -gt 0 ] && [ -f "$OUT/fw/compile_commands.json" ]; then
 	LOG="$OUT/analysis.log"
 	if command -v cppcheck > /dev/null; then
@@ -88,13 +95,13 @@ if [ ${#changed[@]} -gt 0 ] && [ -f "$OUT/fw/compile_commands.json" ]; then
 	wait
 	cat "$OUT/tidy/out.txt" >> "$LOG" 2> /dev/null
 	echo
-	python3 - "$LOG" "${changed[@]}" <<-'PY'
+	python3 - "$LOG" "$base" "${changed[@]}" <<-'PY'
 	import os, re, subprocess, sys
-	log, files = sys.argv[1], sys.argv[2:]
+	log, base, files = sys.argv[1], sys.argv[2], sys.argv[3:]
 	new = set()
 	for f in files:
 	    for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", subprocess.run(
-	            ["git", "diff", "-U0", "main", "--", f], capture_output=True, text=True, errors="replace").stdout, re.M):
+	            ["git", "diff", "-U0", base, "--", f], capture_output=True, text=True, errors="replace").stdout, re.M):
 	        new |= {(f, n) for n in range(int(m[1]), int(m[1]) + int(m[2] or 1))}
 	seen = {}
 	for line in open(log, errors="replace"):
