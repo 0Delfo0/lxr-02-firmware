@@ -218,6 +218,8 @@ uint8_t seq_getMasterStepCnt();
 //void seq_nextStep();
 //------------------------------------------------------------------------------
 uint8_t seq_getExtSync();
+/** 1 while a pattern change loads its kit: no step may be played until it is through */
+uint8_t seq_isLoadingKit();
 //------------------------------------------------------------------------------
 void seq_setQuantisation(uint8_t value);
 //------------------------------------------------------------------------------

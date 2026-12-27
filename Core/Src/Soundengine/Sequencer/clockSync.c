@@ -46,7 +46,21 @@ void sync_tick()
 	//with the new sequencer without substeps we have classical 4ppq resolution
 	//MIDI clock is 24ppq
 	//so we can simply advance the sequencer every 6 clock pulses
-	if(sync_clockCnt == 0)
+	//counted before the step is played, not after: the step can load a kit, which
+	//reads MIDI in between, and a clock arriving then played a second step
+	const uint8_t isStep = sync_clockCnt == 0;
+	sync_clockCnt++;
+	if(sync_clockCnt >= 6)
+	{
+		sync_clockCnt = 0;
+	}
+
+	if(isStep && seq_isLoadingKit())
+	{
+		//the step before is still loading its kit: seq_tick() plays this one after it
+		sync_delayedStepTimer = systick_ticks;
+	}
+	else if(isStep)
 	{
 		uint8_t isStepShuffled = seq_getMasterStepCnt()%2 == 1;
 
@@ -61,14 +75,6 @@ void sync_tick()
 			seq_prescaleCounter=0;
 			seq_MidiSyncQueue(0);
 		}
-	}
-
-	sync_clockCnt++;
-	if(sync_clockCnt >= 6)
-	{
-		sync_clockCnt = 0;
-
-
 	}
 
 	//Fix for external sync LFO sync calculation
