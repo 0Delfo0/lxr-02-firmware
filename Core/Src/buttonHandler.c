@@ -128,6 +128,15 @@ static uint16_t buttonHandler_lockParamId(uint8_t ccNr)
 {
 	return (ccNr && ccNr < 128) ? (uint16_t)(ccNr - 1) : (uint16_t)ccNr;
 }
+/* Whether a stored number names a sound parameter. NO_AUTOMATION does not, and
+   neither do 247 to 254, which only a damaged pattern file holds: as ids they
+   are the panel's own selection, the active step (249) among them, and the
+   preview would write the lock's value into it. */
+static uint8_t buttonHandler_isLock(uint8_t ccNr)
+{
+	return ccNr < END_OF_SOUND_PARAMETERS;
+}
+_Static_assert(NO_AUTOMATION >= END_OF_SOUND_PARAMETERS, "an empty slot must not name a parameter");
 //--------------------------------------------------------
 static void buttonHandler_armTimerActionStep(int8_t stepNr) {
 	/* Everything below indexes seq_subStepPattern's NUM_STEPS entries with
@@ -198,7 +207,7 @@ static void buttonHandler_armTimerActionStep(int8_t stepNr) {
   const Step * const armedStep =
       &patSet->seq_subStepPattern[seq_activePattern][menu_getActiveVoice()][stepNr];
 
-  if (armedStep->param1Nr != NO_AUTOMATION)
+  if (buttonHandler_isLock(armedStep->param1Nr))
   {
     const uint16_t id = buttonHandler_lockParamId(armedStep->param1Nr);
     buttonHandler_originalValue[0] = activeParameters[id];
@@ -208,7 +217,7 @@ static void buttonHandler_armTimerActionStep(int8_t stepNr) {
     buttonHandler_resetLock1 = 1;
   }
 
-  if (armedStep->param2Nr != NO_AUTOMATION)
+  if (buttonHandler_isLock(armedStep->param2Nr))
   {
     const uint16_t id = buttonHandler_lockParamId(armedStep->param2Nr);
     buttonHandler_originalValue[1] = activeParameters[id];
