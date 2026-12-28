@@ -67,6 +67,11 @@ uint8_t isStepShuffled=0;
    and it was played again afterwards. The tick is only late, not lost: what it
    is late by is taken off the next one. volatile: TIM2 calls seq_tick() too. */
 static volatile uint8_t seq_loadingKit = 0;
+/* MIDI clocks while shuffle is on, see seq_evenClockTick() */
+static uint8_t	seq_evenClock = 0;			/**< 1: they come from here and not from seq_prescaleCounter*/
+static uint8_t	seq_evenClockCnt;			/**< how many of the 12 of this pair of steps are out*/
+static uint32_t	seq_evenClockLast;			/**< when the last one was sent*/
+static float	seq_evenClockWait;			/**< and how long after it the next one is due*/
 static float	seq_deltaT;					/**< time in [ms] until the next step
  	 	 	 	 	 	 	 	 	 	 	 1000ms = 1 sec
  	 	 	 	 	 	 	 	 	 	 	 1 min = 60 sec*/
@@ -1688,6 +1693,9 @@ uint8_t seq_isLoadingKit()
 //------------------------------------------------------------------------------
 void seq_setExtSync(uint8_t isExt)
 {
+	//a pair of steps that external sync interrupts does not go on after it
+	if(isExt != seq_isSyncExternal)
+		seq_evenClock = 0;
 	seq_isSyncExternal = isExt;
 }
 //------------------------------------------------------------------------------
@@ -1813,6 +1821,43 @@ float seq_getElapsedStepTimePercent()
 {
 		// not really exact, but close enough for the midi record purpose
 		return seq_prescaleCounter / 23.f * 100.f;
+}
+//------------------------------------------------------------------------------
+/* Shuffle delays every second step by stretching one tick of the internal clock
+   and then catching up, so clocks derived from those ticks came out as
+   62, 1, 0 and 19 ms where a slave needs four times 20.8. The pair of steps as
+   a whole has the right length, though. So with shuffle on, a pair starts its
+   12 MIDI clocks together with its first step and spaces them evenly. */
+#define CLOCKS_PER_STEP_PAIR 12
+
+static __attribute__((noinline)) void seq_evenClockTick()
+{
+	while(seq_evenClock && seq_evenClockCnt < CLOCKS_PER_STEP_PAIR
+			&& systick_ticks - seq_evenClockLast >= seq_evenClockWait)
+	{
+		//from one clock to the next, so a new tempo leaves those already sent alone
+		const float rest = systick_ticks - seq_evenClockLast - seq_evenClockWait;
+		seq_evenClockLast = systick_ticks;
+		seq_evenClockWait = 10000.f/seq_tempo - rest;
+		seq_evenClockCnt++;
+		seq_sendRealtime(MIDI_CLOCK);
+	}
+}
+
+/* The first step of a pair was just played. */
+static __attribute__((noinline)) void seq_evenClockPair()
+{
+	//the pair got shorter than planned, by a tempo change: a slave counts clocks, so none may be missing
+	while(seq_evenClock && seq_evenClockCnt < CLOCKS_PER_STEP_PAIR)
+	{
+		seq_evenClockCnt++;
+		seq_sendRealtime(MIDI_CLOCK);
+	}
+	//switched only here, where both ways of counting agree
+	seq_evenClock = seq_shuffle != 0;
+	seq_evenClockCnt = 0;
+	seq_evenClockWait = 0;
+	seq_evenClockLast = seq_lastTick; //not systick_ticks: the step may have loaded a kit
 }
 //------------------------------------------------------------------------------
 /** call periodically to check if the next step has to be processed */
@@ -1982,6 +2027,9 @@ float seq_getElapsedStepTimePercent()
 				} else {
 				//	seq_flamCnt = 0;
 					seq_nextStep();
+					//odd: the step after this one is the shuffled one
+					if(seq_running && (seq_masterStepCnt & 1))
+						seq_evenClockPair();
 				}
 			}
 
@@ -2002,7 +2050,7 @@ float seq_getElapsedStepTimePercent()
 
 			//seq_processFlam(seq_prescaleCounter);
 
-			if(!seq_getExtSync()) //only send internal MIDI clock to output when external sync is off
+			if(!seq_getExtSync() && !seq_evenClock) //only send internal MIDI clock to output when external sync is off
 			{
 				if((seq_prescaleCounter%MIDI_PRESCALER_MASK) == 0)
 				{
@@ -2021,6 +2069,7 @@ float seq_getElapsedStepTimePercent()
 
 			}
 		}
+		seq_evenClockTick();
 	}
 
 }
@@ -2125,6 +2174,7 @@ void seq_resetPosition()
 void seq_setRunning(uint8_t isRunning)
 {
 	seq_running = isRunning;
+	seq_evenClock = 0;
 	//jump to 1st step if sequencer is stopped
 	if(!seq_running)
 	{
