@@ -61,6 +61,12 @@ static uint16_t seq_tempo = 120;			/**< seq speed in bpm*/
 
 static uint32_t	seq_lastTick = 0;			/**< stores the time the last step change occured*/
 uint8_t isStepShuffled=0;
+/* A pattern change is loading its kit. The load renders audio in between, which
+   calls seq_tick() from inside seq_nextStep(): a tick that fell due during the
+   load then played the new pattern's first step before the change was through,
+   and it was played again afterwards. The tick is only late, not lost: what it
+   is late by is taken off the next one. volatile: TIM2 calls seq_tick() too. */
+static volatile uint8_t seq_loadingKit = 0;
 static float	seq_deltaT;					/**< time in [ms] until the next step
  	 	 	 	 	 	 	 	 	 	 	 1000ms = 1 sec
  	 	 	 	 	 	 	 	 	 	 	 1 min = 60 sec*/
@@ -721,7 +727,9 @@ IN_ITCM_RAM void seq_setPendingPatternActive()
 		{
 			//turn FX off to save cycles
 			fxBus.fxType = FX_OFF;
+			seq_loadingKit = 1;
 			preset_loadDrumsetRam(seq_patternSet.kitNr[seq_activePattern], 0, 1);
+			seq_loadingKit = 0;
 			menu_selectedPresetNr[SAVE_TYPE_KIT] = seq_patternSet.kitNr[seq_activePattern];
 			menu_loadedPresetNr[CURRENT_KIT] = seq_patternSet.kitNr[seq_activePattern];
 			preset_touchTimer(PRESET_KIT_TIMER);
@@ -1673,6 +1681,11 @@ uint8_t seq_getExtSync()
 	return seq_isSyncExternal;
 }
 //------------------------------------------------------------------------------
+uint8_t seq_isLoadingKit()
+{
+	return seq_loadingKit;
+}
+//------------------------------------------------------------------------------
 void seq_setExtSync(uint8_t isExt)
 {
 	seq_isSyncExternal = isExt;
@@ -1806,6 +1819,8 @@ float seq_getElapsedStepTimePercent()
 
 /*IN_ITCM_RAM*/ void seq_tick()
 {
+	if(seq_loadingKit)
+		return;
 
 
 
@@ -1925,13 +1940,10 @@ float seq_getElapsedStepTimePercent()
 	}
 	else
 	{
-		if(seq_deltaT == -1)
-		{
-			seq_deltaT = 32000;
-			seq_nextStep();
-
-			return;
-		}
+		/* No special case for seq_deltaT == -1 here. It used to mean "play a step
+		   now, then wait for the external clock", for 32000 ticks. Nothing sets it
+		   any more, but the remainder below can come out at exactly -1 when a tick
+		   is late, and that stopped the internal clock for eight seconds. */
 
 		if(systick_ticks-seq_lastTick >= seq_deltaT)
 		{
