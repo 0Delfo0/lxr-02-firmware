@@ -48,6 +48,14 @@ void frontParser_parseNrpn(uint8_t value)
 {
 	uint16_t paramNr=frontParser_nrpnNr+128;
 
+	/* Not the band between the sound parameters and the globals. It mirrors what
+	   the panel has selected, and the firmware uses it as such: PAR_ACTIVE_STEP
+	   is the step a played note is written to while the step page is open, so
+	   NRPN 121 = 127 wrote the note into the next track. SysEx refuses the same
+	   band (sx_isReadOnly()), and no NRPN is documented for it. */
+	if(paramNr >= END_OF_SOUND_PARAMETERS && paramNr < PAR_BEGINNING_OF_GLOBALS)
+		return;
+
 	if(paramNr < NUM_PARAMS) {
 			activeParameters[paramNr] = value;
 			sysex_markExternalChange(paramNr);
