@@ -1126,6 +1126,22 @@ static void preset_sanitizeSysexGlobals(uint8_t forceDefaults)
 		activeParameters[PAR_SYSEX_ECHO] = 0;
 }
 //----------------------------------------------------
+/* A channel is 1 to 16. All six factory projects store 0 for the global one,
+   and that is not "all": it goes out as channel - 1 = 0xFF, which the parser
+   takes for a status byte, so the message is dropped and the channel of the
+   project loaded before stays. At power on that is channel 1, so 0 becomes 1. */
+static void preset_sanitizeMidiChannels()
+{
+	static const uint16_t channels[] = { PAR_MIDI_CHAN_1, PAR_MIDI_CHAN_2, PAR_MIDI_CHAN_3,
+		PAR_MIDI_CHAN_4, PAR_MIDI_CHAN_5, PAR_MIDI_CHAN_6, PAR_MIDI_CHAN_7, PAR_MIDI_CHAN_GLOBAL };
+	for(uint8_t i = 0; i < sizeof(channels)/sizeof(channels[0]); i++)
+	{
+		uint8_t* const channel = &activeParameters[channels[i]];
+		if(*channel < 1 || *channel > 16)
+			*channel = 1;
+	}
+}
+//----------------------------------------------------
 // returns 1 on success
 static uint8_t preset_readGlobalData()
 {
@@ -1153,9 +1169,10 @@ static uint8_t preset_readGlobalData()
 	   project before it, and the caller cannot tell that happened. Nothing is
 	   applied unless the whole file is there.
 
-	   The values are not range checked, on purpose. Erica's own glo.cfg files
-	   carry PAR_MIDI_CHAN_GLOBAL = 0 and PAR_MIDI_NOTEn = 0 in all six factory
-	   projects, both outside the ranges docs/params.json documents, and
+	   The values are not range checked, on purpose, except for the MIDI
+	   channels, see preset_sanitizeMidiChannels(). Erica's own glo.cfg files
+	   carry PAR_MIDI_NOTEn = 0 in all six factory projects, outside the range
+	   docs/params.json documents, and
 	   buttonHandler.c:1178 stores SKIP_NEXT_KIT_AUTOLOAD (2) in
 	   PAR_PATTERN_MODE, which that file calls a 0-1 menu. A clamp built from
 	   those ranges would silently rewrite valid files. */
@@ -1164,6 +1181,7 @@ static uint8_t preset_readGlobalData()
 	if(bytesRead < numLegacyGlobals) return 0;
 	memcpy(&activeParameters[PAR_BEGINNING_OF_GLOBALS],staged,bytesRead);
 	preset_sanitizeSysexGlobals(bytesRead < numGlobals);
+	preset_sanitizeMidiChannels();
 	return 1;
 
 #endif
@@ -1245,7 +1263,7 @@ void preset_loadDefaultGlobals()
 	activeParameters[PAR_TRIG_GATE_MODE] = 0; //all
 
 	activeParameters[PAR_BAR_RESET_MODE] = 1; //all
-	activeParameters[PAR_MIDI_CHAN_GLOBAL] = 0; //all
+	activeParameters[PAR_MIDI_CHAN_GLOBAL] = 1;
 
 	activeParameters[PAR_PATTERN_MODE] = 1; //auto
 
