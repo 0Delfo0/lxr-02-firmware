@@ -1,10 +1,12 @@
 # tools/check.sh in a clean Ubuntu, on the maintainer's own Forgejo. Nothing runs on GitHub.
 # No secrets, nothing published: the job only passes or fails.
+#
+# Started by hand, before a pull request to erica-synths/lxr-desktop-app: it proves the branch
+# in a system that is not the one it was written on, and gives the sizes of their compiler.
+# At every push it would only repeat, later, what the pre-push check has already said.
 name: check
 
 on:
-  push:
-    branches-ignore: ['stash/**']
   workflow_dispatch:
     inputs:
       ref:
