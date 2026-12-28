@@ -1,0 +1,56 @@
+# tools/check.sh in a clean Ubuntu, on the maintainer's own Forgejo. Nothing runs on GitHub.
+# No secrets, nothing published: the job only passes or fails.
+name: check
+
+on:
+  push:
+    branches-ignore: ['stash/**']
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Another branch to check with this script, for one that does not carry this file
+        default: ''
+
+jobs:
+  check:
+    runs-on: linux-amd64
+    container:
+      image: ubuntu:26.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends ca-certificates git nodejs make cmake ninja-build python3 \
+            gcc g++ clang lld libclang-rt-21-dev gcc-arm-none-eabi libnewlib-arm-none-eabi cppcheck clang-tidy > /tmp/apt.log 2>&1 ||
+            { tail -30 /tmp/apt.log; exit 1; }
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Check
+        env:
+          OTHER: ${{ inputs.ref }}
+        run: |
+          git config --global --add safe.directory '*'
+          # the script compares a branch with main, and with upstream/main where that is nearer
+          git show-ref -q --verify refs/heads/main || git branch -q main origin/main
+          git fetch -q --no-tags https://github.com/erica-synths/lxr-desktop-app.git main:refs/remotes/upstream/main ||
+            echo "upstream/main not fetched: an upstream branch is compared with main"
+          if [ -n "$OTHER" ]; then
+            git worktree add -q --detach /tmp/other "origin/$OTHER"
+            export CHECK_ROOT=/tmp/other
+          fi
+          tools/check.sh
+      - name: Logs of a failure, and what the job used
+        if: always()
+        env:
+          OTHER: ${{ inputs.ref }}
+        run: |
+          nproc; free -m | head -2; df -h / | tail -1
+          cat /sys/fs/cgroup/memory.peak 2> /dev/null || true
+          if [ -n "$OTHER" ]; then cd /tmp/other; fi
+          for f in build/check/*.log; do echo "::group::$f"; tail -60 "$f"; echo "::endgroup::"; done
