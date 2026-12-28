@@ -42,6 +42,15 @@ uint8_t frontParser_nameIndex = 0;
 
 
 //------------------------------------------------------------
+/* A step's lock number, as sent back by the sequencer, to an index into
+   modTargets. 0xFF is "no automation", and a pattern file can hold any other
+   byte: the table ends where the sound parameters do. Neither has a target, so
+   both show as off. */
+static uint8_t frontParser_lockToModTarget(uint8_t dst)
+{
+	return dst < END_OF_SOUND_PARAMETERS ? paramToModTarget[dst] : 0;
+}
+//------------------------------------------------------------
 #define NRPN_MUTE_1 1000
 #define NRPN_MUTE_7 1006
 void frontParser_parseNrpn(uint8_t value)
@@ -340,18 +349,14 @@ void frontPanel_parseData(uint8_t data)
 					//**AUTOM - translate cortex value to mod target index
 					// a value of FF means no automation (on the back end)
 					uint8_t dst=(uint8_t)((frontParser_midiMsg.data1<<7) | frontParser_midiMsg.data2);
-					if(dst==0xFF)
-						dst=0;
-					activeParameters[PAR_P1_DEST] = paramToModTarget[dst];
+					activeParameters[PAR_P1_DEST] = frontParser_lockToModTarget(dst);
 					menu_repaintAll();
 				}
 				else if(frontParser_midiMsg.status == SET_P2_DEST)
 				{
 					//**AUTOM - translate cortex value to mod target index
 					uint8_t dst=(uint8_t)((frontParser_midiMsg.data1<<7) | frontParser_midiMsg.data2);
-					if(dst==0xFF)
-						dst=0;
-					activeParameters[PAR_P2_DEST] = paramToModTarget[dst];
+					activeParameters[PAR_P2_DEST] = frontParser_lockToModTarget(dst);
 					menu_repaintAll();
 				}
 				else if(frontParser_midiMsg.status == SET_P1_VAL)
