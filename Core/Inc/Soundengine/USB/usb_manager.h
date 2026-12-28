@@ -32,6 +32,9 @@ void usb_tick();
 
 void usb_sendMidi(MidiMsg msg);
 uint8_t usb_getMidi(MidiMsg* msg);
+// the endpoint was opened, and a packet came in: take the next one or let the host wait
+void usb_rxStart(void);
+void usb_rxNext(void);
 void usb_flushMidi();
 // 1 when enumerated by a host
 uint8_t usb_isConfigured(void);

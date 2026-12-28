@@ -220,8 +220,48 @@ uint8_t usb_sendSysex(const uint8_t *frame, uint16_t len)
 	return 1;
 }
 //-------------------------------------------------------------------------------
+/* The host is made to wait instead of losing messages: the next packet is only
+   asked for while the queue has room for all of it, and the endpoint answers
+   NAK until then. Before, the write pointer ran past the read pointer, and the
+   64th unread message made the full queue look empty. */
+static volatile uint8_t usb_rxHeld = 0;
+
+static uint8_t usb_rxHasRoom(uint8_t packets)
+{
+	//one entry always stays free, equal pointers mean empty
+	const uint8_t used = (usb_MidiMessagesWrite - usb_MidiMessagesRead) & USB_MIDI_INPUT_BUFFER_MASK;
+	return USB_MIDI_INPUT_BUFFER_MASK - used >= packets * (CDC_DATA_FS_OUT_PACKET_SIZE/4);
+}
+
+void usb_rxStart(void)
+{
+	usb_rxHeld = 0;
+}
+
+void usb_rxNext(void)
+{
+	//room for two: the packet that just came in is queued after this call
+	if(usb_rxHasRoom(2))
+		USBD_CDC_ReceivePacket(&hUsbDeviceFS);
+	else
+		usb_rxHeld = 1;
+}
+//-------------------------------------------------------------------------------
 uint8_t usb_getMidi(MidiMsg* msg)
 {
+	if(usb_rxHeld && usb_rxHasRoom(1))
+	{
+		const uint32_t primask = __get_PRIMASK();
+		__disable_irq();
+		//a reconnect in between has started over and is receiving already
+		if(usb_rxHeld && usb_isConfigured())
+		{
+			usb_rxHeld = 0;
+			USBD_CDC_ReceivePacket(&hUsbDeviceFS);
+		}
+		__set_PRIMASK(primask);
+	}
+
 	if(usb_MidiMessagesRead != usb_MidiMessagesWrite)
 	{
 		//we have unprocessed messages in the queue

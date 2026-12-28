@@ -1029,8 +1029,9 @@ lcd_process_display_interrupt = 1;
     checkMainLoc = -8;
 
 	  //check if we have some usb midi messages and process them
+	  //one USB packet's worth per pass, so a chord is not spread over as many passes as it has notes
 	  MidiMsg msg;
-	  if(usb_getMidi(&msg)) {
+	  for(uint8_t i = 0; i < CDC_DATA_FS_OUT_PACKET_SIZE/4 && usb_getMidi(&msg); i++) {
 		  midiParser_parseMidiMessage(msg);
 	  }
 
