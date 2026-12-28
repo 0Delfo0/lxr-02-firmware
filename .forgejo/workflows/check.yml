@@ -1,36 +1,68 @@
 # tools/check.sh in a clean Ubuntu, on the maintainer's own Forgejo. Nothing runs on GitHub.
 # No secrets, nothing published: the job only passes or fails.
+#
+# Started by hand, before a pull request to erica-synths/lxr-desktop-app: it proves the branch
+# in a system that is not the one it was written on, and gives the sizes of their compiler.
+# At every push it would only repeat, later, what the pre-push check has already said.
 name: check
 
 on:
-  push:
-    branches-ignore: ['stash/**']
   workflow_dispatch:
     inputs:
       ref:
         description: Another branch to check with this script, for one that does not carry this file
         default: ''
 
+env:
+  # tools/ci/Dockerfile, in the registry of the server this runs on
+  IMAGE: 0delfo0/lxr-check:2026-12-28
+
 jobs:
   check:
     runs-on: linux-amd64
     container:
-      image: ubuntu:26.04
+      # the one tools/ci/Dockerfile starts from
+      image: ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
     steps:
-      - name: Install
+      # The runner cannot pull from the registry by itself: the registry sends it for a login to
+      # an address it does not reach. The job can, with the token every job has, so it unpacks
+      # the image's own layers over the Ubuntu they were built on. 40 s, against 150 of apt.
+      - name: Tools
+        env:
+          TOKEN: ${{ github.token }}
         run: |
           export DEBIAN_FRONTEND=noninteractive
+          echo force-unsafe-io > /etc/dpkg/dpkg.cfg.d/unsafe-io
           apt-get update -qq
-          apt-get install -y -qq --no-install-recommends ca-certificates git nodejs make cmake ninja-build python3 \
-            gcc g++ clang lld libclang-rt-21-dev gcc-arm-none-eabi libnewlib-arm-none-eabi cppcheck clang-tidy > /tmp/apt.log 2>&1 ||
-            { tail -30 /tmp/apt.log; exit 1; }
+          apt-get install -y -qq --no-install-recommends curl jq > /dev/null 2>&1
+          layers() {
+            local v2="$GITHUB_SERVER_URL/v2" name="${IMAGE%:*}" bearer digest manifest
+            bearer="$(curl -sSf -u "job:$TOKEN" "$v2/token?service=container_registry&scope=repository:$name:pull" | jq -r .token)" || return 1
+            get() { curl -sSf -H "Authorization: Bearer $bearer" "$v2/$name/$1"; }
+            digest="$(get "manifests/${IMAGE#*:}" | jq -er '.manifests[] | select(.platform.architecture == "amd64").digest')" || return 1
+            manifest="$(get "manifests/$digest")" || return 1
+            for digest in $(jq -r '.layers[1:][].digest' <<< "$manifest"); do
+              get "blobs/$digest" > /tmp/layer || return 1
+              echo "${digest#sha256:}  /tmp/layer" | sha256sum --quiet -c || return 1
+              tar -xzf /tmp/layer -C / || return 1
+            done
+            rm /tmp/layer
+          }
+          layers || { echo "no image $IMAGE: installing instead"; apt-get install -y -qq --no-install-recommends ca-certificates git nodejs > /dev/null 2>&1; }
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+      - name: Packages the image does not have
+        run: |
+          mapfile -t missing < <(grep -vxFf <(dpkg-query -W -f='${Package}\n') tools/ci/packages.txt)
+          [ ${#missing[@]} -eq 0 ] && exit 0
+          echo "${missing[@]}"
+          DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}" > /tmp/apt.log 2>&1 ||
+            { tail -30 /tmp/apt.log; exit 1; }
       - name: Check
         env:
           OTHER: ${{ inputs.ref }}
@@ -45,6 +77,18 @@ jobs:
             export CHECK_ROOT=/tmp/other
           fi
           tools/check.sh
+      - name: The same firmware with the compiler of erica-synths/lxr-desktop-app
+        env:
+          OTHER: ${{ inputs.ref }}
+          ARM_TOOLCHAIN_DIR: /opt/arm-14.3/bin
+        run: |
+          [ -d "$ARM_TOOLCHAIN_DIR" ] || { echo "not in this image"; exit 0; }
+          if [ -n "$OTHER" ]; then cd /tmp/other; fi
+          "$ARM_TOOLCHAIN_DIR/arm-none-eabi-gcc" --version | head -1
+          { cmake --preset release -B build/check/fw-arm && cmake --build build/check/fw-arm; } > build/check/firmware-arm.log 2>&1 ||
+            { tail -30 build/check/firmware-arm.log; exit 1; }
+          grep -A4 '^Memory region' build/check/firmware-arm.log
+          ! grep 'warning:' build/check/firmware-arm.log
       - name: Logs of a failure, and what the job used
         if: always()
         env:
