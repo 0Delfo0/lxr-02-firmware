@@ -1205,6 +1205,10 @@ void seq_processFlam(uint8_t idx)
 		chokeNext=0;
 	}
 
+	/* idx has been seen at 24, one past the last pulse, while fuzzing SysEx under
+	   MIDI sync. A shift by -1 is undefined; no pulse is what the core makes of it. */
+	const uint32_t pulse = idx < 24 ? 1UL<<(23-idx) : 0;
+
 	for(uint8_t track=0;track<NUM_TRACKS;track++)
 	{
 		//if track is not muted
@@ -1222,14 +1226,19 @@ void seq_processFlam(uint8_t idx)
 			 * - current step data
 			 * - negative shifted data from the next step
 			 */
-			uint32_t currentStepPattern = seq_getShiftFlamPattern(track, currentStep, STEP_CURRENT);
+			/* The index is -1 until the first step, and external sync comes here
+			   while it waits for a clock. There is no current or previous step
+			   then: they would be 255 and 254 of a 64-step track. The next one is
+			   step 0 and is real. */
+			const uint8_t started = seq_stepIndex[track] >= 0;
+			uint32_t currentStepPattern = started ? seq_getShiftFlamPattern(track, currentStep, STEP_CURRENT) : 0;
 			uint32_t nextStepPattern 	= seq_getShiftFlamPattern(track, nextStep, STEP_NEXT);
-			uint32_t prevStepPattern 	= seq_getShiftFlamPattern(track, prevStep, STEP_PREV);
+			uint32_t prevStepPattern 	= started ? seq_getShiftFlamPattern(track, prevStep, STEP_PREV) : 0;
 
 			//calc priotity (next > current > prev)
-			uint8_t prevActive 		= (prevStepPattern 		& (1UL<<(23-idx)) ) != 0;
-			uint8_t currentActive 	= (currentStepPattern 	& (1UL<<(23-idx)) ) != 0;
-			uint8_t nextActive 		= (nextStepPattern 		& (1UL<<(23-idx)) ) != 0;
+			uint8_t prevActive 		= (prevStepPattern 		& pulse) != 0;
+			uint8_t currentActive 	= (currentStepPattern 	& pulse) != 0;
+			uint8_t nextActive 		= (nextStepPattern 		& pulse) != 0;
 
 			if(nextActive)
 			{
@@ -2600,6 +2609,10 @@ void seq_addNote(uint8_t trackNr,uint8_t vel, uint8_t note)
 
 		uint8_t step = seq_stepIndex[trackNr];
 		int8_t quantizedStep = (seq_getElapsedStepTimePercent() >= 50.f) ? seq_stepIndex[trackNr] + 1 : seq_stepIndex[trackNr];
+		/* Running but waiting for the first external clock: the index is -1, and
+		   -1 % length is still -1, so the note was written to step 255. It
+		   belongs to the first step, where the other branch already puts it. */
+		if(quantizedStep < 0) quantizedStep = 0;
 
 
 
