@@ -13,6 +13,7 @@
 
 
 #include "Soundengine/DSPAudio/Oscillator.h"
+#include <string.h>
 #include "Soundengine/DSPAudio/random.h"
 #include "Soundengine/DSPAudio/Samples.h"
 #include "Soundengine/MIDI/MidiParser.h"
@@ -297,7 +298,9 @@ IN_ITCM_RAM void calcNextOscSampleFmBlock(OscInfo* osc, int16_t* modBuffer, int1
 			break;
 
 		default:
-			calcUserSampleOscFmBlock(osc,modBuffer,buf,size,gain);
+			/* a user sample, which this firmware cannot load: silence, not
+			   whatever the buffer still holds from the voice before */
+			memset(buf,0,size*sizeof(buf[0]));
 			break;
 
 		}
@@ -424,6 +427,7 @@ IN_ITCM_RAM void calcNextOscSampleBlock(OscInfo* osc, int16_t* buf, const uint8_
 		//	if( osc->waveform - OSC_SAMPLE_START > sampleMemory_getNumSamples() ) return; // return if out of range
 
 		//	calcUserSampleOscBlock(osc,buf,size, gain);
+			memset(buf,0,size*sizeof(buf[0]));
 			break;
 		}
 }
